@@ -396,3 +396,11 @@ flutter test                 # urgency + tier tests
 
 Video durations are 30 / 45 / 60 seconds only, everywhere. No WhatsApp
 integration. No store publish has been done.
+
+---
+
+## Author
+
+**Sunmughan Swamy** — Founder and CEO, [Codeair Software Solutions](https://codeair.tech)
+
+GitHub: https://github.com/sunmughan
