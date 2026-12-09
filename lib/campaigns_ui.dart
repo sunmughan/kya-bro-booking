@@ -13,6 +13,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'marketplace.dart';
 import 'marketplace_models.dart';
 import 'marketplace_service.dart';
 import 'marketplace_theme.dart';
