@@ -271,10 +271,12 @@ class Slot {
 class Booking {
   final String id, name, purpose, type, status, paymentStatus;
   final String slotId, slotDate, slotStart, slotEnd;
+  final String creatorId;
   final int? storyCount, durationSeconds;
   final String? packageKind, urgencyTier;
   final double? multiplier, basePrice, totalPrice;
   final String? razorpayPaymentId, razorpayOrderId, paymentVerification;
+  final String? upiStatus;
   const Booking({
     required this.id,
     required this.name,
@@ -286,6 +288,7 @@ class Booking {
     required this.slotDate,
     required this.slotStart,
     required this.slotEnd,
+    this.creatorId = 'kya-bro',
     this.storyCount,
     this.durationSeconds,
     this.packageKind,
@@ -296,6 +299,7 @@ class Booking {
     this.razorpayPaymentId,
     this.razorpayOrderId,
     this.paymentVerification,
+    this.upiStatus,
   });
   factory Booking.fromMap(String id, Map<String, dynamic> m) => Booking(
         id: id,
@@ -308,6 +312,7 @@ class Booking {
         slotDate: (m['slotDate'] ?? '') as String,
         slotStart: (m['slotStart'] ?? '') as String,
         slotEnd: (m['slotEnd'] ?? '') as String,
+        creatorId: (m['creatorId'] ?? 'kya-bro') as String,
         storyCount: (m['storyCount'] as num?)?.toInt(),
         durationSeconds: (m['durationSeconds'] as num?)?.toInt(),
         packageKind: m['packageKind'] as String?,
@@ -318,5 +323,6 @@ class Booking {
         razorpayPaymentId: m['razorpayPaymentId'] as String?,
         razorpayOrderId: m['razorpayOrderId'] as String?,
         paymentVerification: m['paymentVerification'] as String?,
+        upiStatus: m['upiStatus'] as String?,
       );
 }

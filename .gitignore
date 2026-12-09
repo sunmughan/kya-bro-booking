@@ -46,3 +46,7 @@ app.*.map.json
 
 # CI-downloaded build artifacts (kept locally, not committed)
 ci-artifacts/
+
+# Node (Cloud Functions)
+node_modules/
+functions/node_modules/

@@ -58,6 +58,31 @@ class FunctionsService {
         'signature': signature,
       });
 
+  /// Asks the server to create a Razorpay order for a Featured plan
+  /// purchase. The server checks the plan price and returns order + key.
+  static Future<Map<String, dynamic>> createFeaturedOrder({
+    required String creatorId,
+    required String planId,
+  }) =>
+      _call('createFeaturedOrder', {'creatorId': creatorId, 'planId': planId});
+
+  /// Asks the server to verify a Featured payment signature. Only a
+  /// verified payment activates Featured on the creator document.
+  static Future<Map<String, dynamic>> verifyFeaturedPayment({
+    required String creatorId,
+    required String planId,
+    required String paymentId,
+    required String orderId,
+    required String signature,
+  }) =>
+      _call('verifyFeaturedPayment', {
+        'creatorId': creatorId,
+        'planId': planId,
+        'paymentId': paymentId,
+        'orderId': orderId,
+        'signature': signature,
+      });
+
   /// Sends a TEST email only, to the SMTP test recipient configured in the
   /// admin app (SMTP account sunmughan@gmail.com). Never used for booking
   /// mail; booking mail goes to the owner email via onBookingCreated.

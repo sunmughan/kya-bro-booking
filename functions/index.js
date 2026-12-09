@@ -49,8 +49,10 @@
 //   firebase functions:secrets:set META_APP_SECRET   (Instagram connect)
 
 const {initializeApp} = require('firebase-admin/app');
-const {getFirestore} = require('firebase-admin/firestore');
+const {getFirestore, FieldValue} = require('firebase-admin/firestore');
+const {getMessaging} = require('firebase-admin/messaging');
 const {onDocumentCreated} = require('firebase-functions/v2/firestore');
+const {onSchedule} = require('firebase-functions/v2/scheduler');
 const {onCall, onRequest, HttpsError} = require('firebase-functions/v2/https');
 const {defineSecret} = require('firebase-functions/params');
 const crypto = require('crypto');
@@ -204,6 +206,35 @@ exports.onBookingCreated = onDocumentCreated(
   async (event) => {
     const booking = event.data.data();
     const bookingId = event.params.bookingId;
+    // Inbox items first: the creator sees "New booking", the client sees
+    // "Booking confirmed". The onNotificationCreated trigger below pushes
+    // both. Written even when email is skipped, so the inbox never
+    // depends on SMTP being configured.
+    const who = booking.name || 'A client';
+    const what = `${booking.type || 'Booking'}${booking.durationSeconds ? ` (${booking.durationSeconds}s)` : ''}${booking.storyCount ? ` x ${booking.storyCount}` : ''}`;
+    const when = `${booking.slotDate || ''} ${booking.slotStart || ''}`.trim();
+    try {
+      await db.collection('notifications').add({
+        title: 'New booking',
+        body: `${who} booked ${what}${when ? ` for ${when}` : ''}.`,
+        screen: 'campaign',
+        refId: bookingId,
+        role: 'creator',
+        read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      await db.collection('notifications').add({
+        title: 'Booking confirmed',
+        body: `Your ${what} booking is saved${when ? ` for ${when}` : ''}.`,
+        screen: 'campaign',
+        refId: bookingId,
+        role: 'client',
+        read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      console.error('booking notification write failed', e);
+    }
     const smtp = await getSmtpConfig();
     const ownerEmail = (smtp.ownerEmail || '').trim();
     if (!ownerEmail) {
@@ -790,4 +821,272 @@ exports.refreshCreatorStats = onCall(
   },
 );
 
-module.exports = {};
+// ---------------- FCM push on every inbox item ----------------
+// Any notification document (written by the apps or by other triggers)
+// is pushed to every registered device of the same role. The data
+// payload {screen, refId} is the deep-link target: tapping the push
+// opens the app straight to that screen. The inbox document is the
+// source of truth; a failed push never deletes or rewrites it.
+exports.onNotificationCreated = onDocumentCreated(
+  {document: 'notifications/{notificationId}'},
+  async (event) => {
+    const n = event.data.data();
+    const role = (n.role || 'client') === 'creator' ? 'creator' : 'client';
+    const tokensSnap = await db
+      .collection('devices')
+      .where('role', '==', role)
+      .get();
+    const tokens = tokensSnap.docs.map((d) => d.id).filter(Boolean);
+    if (tokens.length === 0) return;
+    const message = {
+      notification: {
+        title: n.title || 'Kya Bro',
+        body: n.body || '',
+      },
+      data: {
+        screen: String(n.screen || 'campaign'),
+        refId: String(n.refId || ''),
+      },
+      tokens,
+    };
+    try {
+      const res = await getMessaging().sendEachForMulticast(message);
+      // Drop dead tokens so the registry does not rot: only the two
+      // permanent registration errors count as dead.
+      const dead = [];
+      res.responses.forEach((r, i) => {
+        if (!r.success && r.error) {
+          const code = r.error.code || '';
+          if (
+            code === 'messaging/registration-token-not-registered' ||
+            code === 'messaging/invalid-registration-token'
+          ) {
+            dead.push(tokens[i]);
+          }
+        }
+      });
+      for (const t of dead) {
+        try {
+          await db.collection('devices').doc(t).delete();
+        } catch (_) {}
+      }
+      if (res.failureCount > 0) {
+        console.error(
+          `FCM: ${res.failureCount}/${tokens.length} failed for ${role}`,
+        );
+      }
+    } catch (e) {
+      console.error('FCM send failed', e);
+    }
+  },
+);
+
+// ---------------- Featured: server-side order ----------------
+// Same pattern as createRazorpayOrder, but the price comes from the
+// owner-set featuredPlans document, never from the client request.
+exports.createFeaturedOrder = onCall(
+  {secrets: [razorpaySecret]},
+  async (request) => {
+    const {creatorId, planId} = request.data || {};
+    if (!creatorId || typeof creatorId !== 'string' ||
+        !planId || typeof planId !== 'string') {
+      throw new HttpsError(
+        'invalid-argument',
+        'creatorId and planId are required.',
+      );
+    }
+    const planSnap = await db.collection('featuredPlans').doc(planId).get();
+    if (!planSnap.exists) {
+      throw new HttpsError('not-found', 'Featured plan not found.');
+    }
+    const plan = planSnap.data();
+    const price = Number(plan.price);
+    const days = Number(plan.days);
+    if (!Number.isFinite(price) || price <= 0) {
+      throw new HttpsError(
+        'failed-precondition',
+        'This Featured plan has no price yet. The owner sets it in the admin app first.',
+      );
+    }
+    if (!Number.isFinite(days) || days <= 0) {
+      throw new HttpsError(
+        'failed-precondition',
+        'This Featured plan has no valid duration.',
+      );
+    }
+    const settings = await getSettings();
+    const keyId = (settings.razorpayKeyId || '').trim();
+    if (!keyId.startsWith('rzp_')) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Razorpay Key ID is not set. Enter it in the admin app Payments tab first.',
+      );
+    }
+    if (!razorpaySecret.value()) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Razorpay secret is not configured. Set it with: firebase functions:secrets:set RAZORPAY_SECRET',
+      );
+    }
+    const order = await razorpayClient(keyId).orders.create({
+      amount: Math.round(price * 100),
+      currency: 'INR',
+      receipt: `featured_${creatorId}_${planId}`.slice(0, 40),
+      notes: {creatorId, planId, kind: 'featured'},
+    });
+    return {orderId: order.id, keyId, amount: price};
+  },
+);
+
+// ---------------- Featured: server-side verification ----------------
+// Only a verified signature activates Featured: the creator document gets
+// featuredUntil = now + plan days, and the purchase is recorded. A
+// failed check records the attempt as unverified and activates nothing.
+exports.verifyFeaturedPayment = onCall(
+  {secrets: [razorpaySecret]},
+  async (request) => {
+    const {creatorId, planId, paymentId, orderId, signature} =
+      request.data || {};
+    if (!creatorId || !planId || !paymentId || !orderId || !signature) {
+      throw new HttpsError(
+        'invalid-argument',
+        'creatorId, planId, paymentId, orderId and signature are all required.',
+      );
+    }
+    if (!razorpaySecret.value()) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Razorpay secret is not configured on the server.',
+      );
+    }
+    const expected = crypto
+      .createHmac('sha256', razorpaySecret.value())
+      .update(`${orderId}|${paymentId}`)
+      .digest('hex');
+    let verified = false;
+    try {
+      verified = crypto.timingSafeEqual(
+        Buffer.from(expected),
+        Buffer.from(signature),
+      );
+    } catch (_) {
+      verified = false;
+    }
+    if (verified) {
+      const planSnap = await db.collection('featuredPlans').doc(planId).get();
+      const days = Number(planSnap.data() && planSnap.data().days) || 0;
+      if (days <= 0) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Featured plan has no valid duration.',
+        );
+      }
+      const until = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+      await db.collection('creators').doc(creatorId).set(
+        {featuredUntil: until, featuredPlanId: planId},
+        {merge: true},
+      );
+      await db.collection('featuredPurchases').add({
+        creatorId,
+        planId,
+        paymentId,
+        orderId,
+        verified: true,
+        featuredUntil: until,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      return {verified: true};
+    }
+    await db.collection('featuredPurchases').add({
+      creatorId,
+      planId,
+      paymentId,
+      orderId,
+      verified: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return {verified: false};
+  },
+);
+
+// ---------------- Campaign delay alerts + follow-up reminders ----------------
+// Runs hourly. A campaign past its delivery time that is not delivered
+// gets ONE delay alert (client + creator inbox, pushed by the trigger),
+// then a follow-up reminder every 24h while it stays overdue. The
+// stored flags are what stop repeat alerts; posting a new delivery date
+// in the admin app clears delayNotifiedAt, so the cycle restarts only
+// if the new date is missed too.
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+exports.checkCampaignDelays = onSchedule(
+  {schedule: '0 * * * *', timeZone: 'Asia/Kolkata'},
+  async () => {
+    const now = new Date();
+    const snap = await db
+      .collection('campaigns')
+      .where('deliveryDue', '<', now)
+      .get();
+    for (const doc of snap.docs) {
+      const c = doc.data();
+      if (c.status === 'delivered') continue;
+      const due = c.deliveryDue && c.deliveryDue.toDate
+        ? c.deliveryDue.toDate()
+        : null;
+      if (due == null || now <= due) continue;
+      const notifiedAt = c.delayNotifiedAt && c.delayNotifiedAt.toDate
+        ? c.delayNotifiedAt.toDate()
+        : null;
+      const remindedAt = c.reminderSentAt && c.reminderSentAt.toDate
+        ? c.reminderSentAt.toDate()
+        : null;
+      const title = `Delivery delayed: ${c.title || c.type || 'booking'}`;
+      if (notifiedAt == null) {
+        const body = `Was due ${due.getDate()}/${due.getMonth() + 1}. The creator has not posted a new date yet.`;
+        await db.collection('notifications').add({
+          title,
+          body,
+          screen: 'campaign',
+          refId: doc.id,
+          role: 'client',
+          read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        await db.collection('notifications').add({
+          title,
+          body: `Campaign ${doc.id} is past its delivery time. Post a new date from the admin app.`,
+          screen: 'campaign',
+          refId: doc.id,
+          role: 'creator',
+          read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        await doc.ref.update({delayNotifiedAt: FieldValue.serverTimestamp()});
+      } else if (
+        remindedAt == null ||
+        now.getTime() - remindedAt.getTime() > DAY_MS
+      ) {
+        const body = `Still overdue since ${due.getDate()}/${due.getMonth() + 1}. Follow up with the creator in chat.`;
+        await db.collection('notifications').add({
+          title: `Reminder: ${title}`,
+          body,
+          screen: 'chat',
+          refId: doc.id,
+          role: 'client',
+          read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        await db.collection('notifications').add({
+          title: `Reminder: ${title}`,
+          body: `Campaign ${doc.id} is still overdue. Post a new date or mark it delivered.`,
+          screen: 'campaign',
+          refId: doc.id,
+          role: 'creator',
+          read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        await doc.ref.update({reminderSentAt: FieldValue.serverTimestamp()});
+      }
+    }
+  },
+);
+

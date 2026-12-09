@@ -16,6 +16,60 @@ service cloud.firestore {
       allow update: if true;
       allow delete: if false;
     }
+    // Marketplace: creators, campaigns, chat, notifications, device
+    // tokens, Featured plans and purchases. Public reads (browse, ranking
+    // and campaign tracking need no login); writes from the app that owns
+    // the action, same open-until-Auth model as the rules above. The
+    // server (Cloud Functions Admin SDK) bypasses rules for the writes
+    // that must be trusted: Featured activation and delay flags.
+    match /creators/{creator} {
+      allow read: if true;
+      allow create: if true;
+      allow update: if true;
+      allow delete: if false;
+    }
+    match /campaigns/{campaign} {
+      allow read: if true;
+      allow create: if true;
+      allow update: if true;
+      allow delete: if false;
+      match /messages/{message} {
+        allow read: if true;
+        allow create: if true;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+    match /notifications/{notification} {
+      allow read: if true;
+      allow create: if true;
+      allow update: if true;
+      allow delete: if false;
+    }
+    match /devices/{device} {
+      allow read: if true;
+      allow create: if true;
+      allow update: if true;
+      allow delete: if true;
+      match /follows/{creator} {
+        allow read: if true;
+        allow create: if true;
+        allow update: if false;
+        allow delete: if true;
+      }
+    }
+    match /featuredPlans/{plan} {
+      allow read: if true;
+      allow create: if true;
+      allow update: if true;
+      allow delete: if true;
+    }
+    match /featuredPurchases/{purchase} {
+      allow read: if true;
+      allow create: if true;
+      allow update: if false;
+      allow delete: if false;
+    }
     // Instagram token vault: the Connect Instagram button stores the
     // server-held long-lived token here. NO client — not the booking
     // app, not the admin app, not any reader — may read or write it:

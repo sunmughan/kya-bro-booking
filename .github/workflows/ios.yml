@@ -24,18 +24,21 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
-      - run: |
+      # Firebase client config from GitHub secrets (same set as the
+      # Android workflow; see the comment there). Values are passed only
+      # when their secret is set.
+      - name: Assemble dart-defines
+        run: |
           DEFINE=""
-          if [ -n "${{ secrets.RAZORPAY_KEY_ID }}" ]; then
-            DEFINE="--dart-define=RAZORPAY_KEY_ID=${{ secrets.RAZORPAY_KEY_ID }}"
-          fi
+          for pair in "RAZORPAY_KEY_ID:${{ secrets.RAZORPAY_KEY_ID }}" "FIREBASE_API_KEY:${{ secrets.FIREBASE_API_KEY }}" "FIREBASE_APP_ID:${{ secrets.FIREBASE_APP_ID }}" "FIREBASE_PROJECT_ID:${{ secrets.FIREBASE_PROJECT_ID }}" "FIREBASE_MESSAGING_SENDER_ID:${{ secrets.FIREBASE_MESSAGING_SENDER_ID }}" "FIREBASE_STORAGE_BUCKET:${{ secrets.FIREBASE_STORAGE_BUCKET }}"; do
+            key="${pair%%:*}"; val="${pair#*:}"
+            if [ -n "$val" ]; then DEFINE="$DEFINE --dart-define=$key=$val"; fi
+          done
+          echo "DEFINE=$DEFINE" >> "$GITHUB_ENV"
+      - run: |
           flutter build ios --release --no-codesign $DEFINE
           cp -r build/ios/iphoneos/Runner.app /tmp/kya-bro-public.app
       - run: |
-          DEFINE=""
-          if [ -n "${{ secrets.RAZORPAY_KEY_ID }}" ]; then
-            DEFINE="--dart-define=RAZORPAY_KEY_ID=${{ secrets.RAZORPAY_KEY_ID }}"
-          fi
           flutter build ios --release --no-codesign -t lib/main_admin.dart $DEFINE
           cp -r build/ios/iphoneos/Runner.app /tmp/kya-bro-admin.app
           ls -lh /tmp/kya-bro-public.app /tmp/kya-bro-admin.app

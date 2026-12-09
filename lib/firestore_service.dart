@@ -81,13 +81,18 @@ class FirestoreService {
   /// written inside ONE Firestore transaction, which rejects the write if
   /// the slot is no longer free — even if the UI were bypassed. UI
   /// disabling alone is never the only guard.
+  /// When [campaignData] is given, the same transaction also creates the
+  /// marketplace campaign document with the same id as the booking, so a
+  /// booking and its campaign can never exist without each other.
   static Future<String> bookSlotTransaction({
     required Map<String, dynamic> bookingData,
     required String slotId,
     required Map<String, dynamic> slotData,
+    Map<String, dynamic>? campaignData,
   }) async {
     final slotRef = _db.collection('slots').doc(slotId);
     final bookingRef = _db.collection('bookings').doc();
+    final campaignRef = _db.collection('campaigns').doc(bookingRef.id);
     await _db.runTransaction((tx) async {
       final snap = await tx.get(slotRef);
       if (snap.exists) {
@@ -107,6 +112,14 @@ class FirestoreService {
         'status': 'new',
         'createdAt': FieldValue.serverTimestamp(),
       });
+      if (campaignData != null) {
+        tx.set(campaignRef, {
+          ...campaignData,
+          'bookingId': bookingRef.id,
+          'status': 'new',
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
     });
     return bookingRef.id;
   }
@@ -205,10 +218,42 @@ class FirestoreService {
       _db.collection('content').doc('smtp').set(data, SetOptions(merge: true));
 
   // ---- Payments ----
-  static Future<void> setBookingPaymentStatus(String id, String status) =>
-      _db.collection('bookings').doc(id).update({'paymentStatus': status});
+  /// Payment status lives on both the booking and its campaign (same id).
+  /// Both are updated together so the campaign list never shows a stale
+  /// payment state.
+  static Future<void> setBookingPaymentStatus(String id, String status) async {
+    await _db.collection('bookings').doc(id).update({'paymentStatus': status});
+    await _db.collection('campaigns').doc(id).update(
+        {'paymentStatus': status}).catchError((_) {});
+  }
 
   static Future<void> saveBookingPaymentDetails(
-          String id, Map<String, dynamic> data) =>
-      _db.collection('bookings').doc(id).update(data);
+      String id, Map<String, dynamic> data) async {
+    await _db.collection('bookings').doc(id).update(data);
+    final status = data['paymentStatus'];
+    if (status is String) {
+      await _db
+          .collection('campaigns')
+          .doc(id)
+          .update({'paymentStatus': status}).catchError((_) {});
+    }
+  }
+
+  /// UPI attempt state (initiated / returned / awaitingConfirmation /
+  /// failed). This is the attempt state only: it never flips
+  /// paymentStatus to paid. Only a creator confirmation (admin app) or a
+  /// server-verified Razorpay payment does that.
+  static Future<void> setBookingUpiStatus(String id, String status) =>
+      _db.collection('bookings').doc(id).update({'upiStatus': status});
+
+  static Stream<Map<String, dynamic>?> bookingDocStream(String id) => _db
+      .collection('bookings')
+      .doc(id)
+      .snapshots()
+      .map((d) => d.data());
+
+  static Future<Map<String, dynamic>?> bookingDocOnce(String id) async {
+    final d = await _db.collection('bookings').doc(id).get();
+    return d.data();
+  }
 }

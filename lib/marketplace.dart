@@ -1,0 +1,933 @@
+// Marketplace screens for the public app: Browse, Creator profile,
+// Ranking, Notifications, More. All data comes from Firestore via
+// MarketplaceService; empty collections render honest empty states, never
+// invented creators, prices or stats.
+//
+// Navigation contract: [onOpen] routes a notification tap to its screen
+// (implemented by HomeShell in main.dart). Every button here performs its
+// real action: search filters, chips filter, Follow persists per device,
+// Book opens the real booking flow for that creator, Approach opens the
+// creator profile, Mark all read updates Firestore.
+
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'firestore_service.dart';
+import 'models.dart';
+import 'marketplace_models.dart';
+import 'marketplace_service.dart';
+import 'marketplace_theme.dart';
+
+typedef OpenScreen = void Function(String screen, String? refId);
+
+/// Set by main.dart at startup. Opens the booking flow for a creator.
+/// Kept as a callback (not an import of main.dart) so this file has no
+/// import cycle with the app entry point.
+class MarketplaceNavigation {
+  static void Function(BuildContext context, String creatorId,
+      String creatorName)? openBooking;
+  static void Function(BuildContext context)? openBrowse;
+}
+
+// ---------------- Browse ----------------
+
+class BrowsePage extends StatefulWidget {
+  final OpenScreen onOpen;
+  const BrowsePage({super.key, required this.onOpen});
+  @override
+  State<BrowsePage> createState() => _BrowsePageState();
+}
+
+class _BrowsePageState extends State<BrowsePage> {
+  String _query = '';
+  String _category = 'All';
+  final _search = TextEditingController();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<Creator>>(
+      stream: MarketplaceService.creatorsStream(),
+      builder: (c, snap) {
+        final all = snap.data ?? [];
+        final categories = <String>{
+          'All',
+          for (final cr in all) if (cr.category.isNotEmpty) cr.category,
+        }.toList();
+        final filtered = all.where((cr) {
+          if (_category != 'All' && cr.category != _category) return false;
+          if (_query.isEmpty) return true;
+          final q = _query.toLowerCase();
+          return cr.displayName.toLowerCase().contains(q) ||
+              cr.creatorName.toLowerCase().contains(q) ||
+              cr.handle.toLowerCase().contains(q) ||
+              cr.category.toLowerCase().contains(q) ||
+              cr.city.toLowerCase().contains(q);
+        }).toList();
+        // Featured first, then the rest in stored order.
+        filtered.sort((a, b) {
+          final fa = a.isFeatured ? 0 : 1;
+          final fb = b.isFeatured ? 0 : 1;
+          return fa - fb;
+        });
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          Row(children: [
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Browse creators',
+                      style:
+                          TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                  Text('Durg, Bhilai and nearby',
+                      style: TextStyle(color: MarketplaceTheme.muted)),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.notifications_outlined),
+              onPressed: () => widget.onOpen('notifications', null),
+              tooltip: 'Notifications',
+            ),
+          ]),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _search,
+            decoration: const InputDecoration(
+              hintText: 'Search creators or categories',
+              prefixIcon: Icon(Icons.search),
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (v) => setState(() => _query = v.trim()),
+          ),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: categories
+                  .map((cat) => Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(cat, softWrap: false),
+                          selected: _category == cat,
+                          onSelected: (_) =>
+                              setState(() => _category = cat),
+                        ),
+                      ))
+                  .toList(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (all.isEmpty)
+            const EmptyState(
+              title: 'No creators yet',
+              body:
+                  'No creator has joined the marketplace yet. The owner adds the first creator in the admin app. Nothing here is invented.',
+            )
+          else if (filtered.isEmpty)
+            const EmptyState(
+              title: 'Nothing matches',
+              body: 'Try a different search or category.',
+            )
+          else
+            ...filtered.map((cr) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _CreatorCard(
+                    creator: cr,
+                    onOpen: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => CreatorProfilePage(
+                          creatorId: cr.id,
+                          onOpen: widget.onOpen,
+                        ),
+                      ),
+                    ),
+                  ),
+                )),
+          const SizedBox(height: 8),
+          const Text('Top ranked creators',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const Text('Ranked by bookings and ratings',
+              style: TextStyle(color: MarketplaceTheme.muted)),
+          const SizedBox(height: 8),
+          StreamBuilder<List<Campaign>>(
+            stream: MarketplaceService.campaignsStream(),
+            builder: (c, csnap) {
+              final delivered = (csnap.data ?? [])
+                  .where((cp) => cp.isDelivered)
+                  .toList();
+              final ranks = rankCreators(delivered).take(5).toList();
+              if (ranks.isEmpty) {
+                return const Card(
+                  child: ListTile(
+                    title: Text('No rankings yet'),
+                    subtitle: Text(
+                        'Ranks appear once creators finish paid bookings.'),
+                  ),
+                );
+              }
+              return Column(
+                children: ranks.asMap().entries.map((e) {
+                  final rank = e.key + 1;
+                  final r = e.value;
+                  final cr = all.firstWhere(
+                    (x) => x.id == r.creatorId,
+                    orElse: () => Creator(
+                      id: r.creatorId,
+                      displayName: r.creatorId,
+                      creatorName: '',
+                      handle: '',
+                      city: '',
+                      category: '',
+                      contentStyle: '',
+                    ),
+                  );
+                  return Card(
+                    child: ListTile(
+                      leading: Text('$rank',
+                          style: const TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.bold)),
+                      title: Text(cr.displayName),
+                      subtitle: Text(
+                          '${cr.category} · ${cr.city} · ★${r.ratingAvg.toStringAsFixed(1)} · ${r.completed} bookings'),
+                      trailing: TextButton(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => CreatorProfilePage(
+                              creatorId: cr.id,
+                              onOpen: widget.onOpen,
+                            ),
+                          ),
+                        ),
+                        child: const Text('View'),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+class _CreatorCard extends StatelessWidget {
+  final Creator creator;
+  final VoidCallback onOpen;
+  const _CreatorCard({required this.creator, required this.onOpen});
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: InkWell(
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CreatorAvatar(initials: creator.initials, size: 46),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      Flexible(
+                        child: Text(creator.displayName,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 15)),
+                      ),
+                      if (creator.isFeatured) ...[
+                        const SizedBox(width: 6),
+                        const MPBadge('Featured'),
+                      ],
+                    ]),
+                    Text(
+                        '${creator.creatorName} · ${creator.handle}',
+                        style: const TextStyle(
+                            color: MarketplaceTheme.muted, fontSize: 13)),
+                    Text(
+                        '${creator.category} · ${creator.city}',
+                        style: const TextStyle(
+                            color: MarketplaceTheme.muted, fontSize: 13)),
+                    Text(
+                      creator.followersText ?? 'Followers updated by owner',
+                      style: const TextStyle(
+                          color: MarketplaceTheme.muted, fontSize: 13),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: onOpen,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                child: const Text('Book now', softWrap: false),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------- Creator profile ----------------
+
+class CreatorProfilePage extends StatelessWidget {
+  final String creatorId;
+  final OpenScreen onOpen;
+  const CreatorProfilePage({
+    super.key,
+    required this.creatorId,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Creator profile')),
+      body: StreamBuilder<Creator?>(
+        stream: MarketplaceService.creatorStream(creatorId),
+        builder: (c, snap) {
+          final cr = snap.data;
+          if (cr == null || cr.isEmpty) {
+            return const EmptyState(
+              title: 'Creator not found',
+              body:
+                  'This creator profile is not set up yet. The owner adds creator details in the admin app.',
+            );
+          }
+          return StreamBuilder<List<Campaign>>(
+            stream: MarketplaceService.campaignsStream(),
+            builder: (c, csnap) {
+              final mine = (csnap.data ?? [])
+                  .where((cp) => cp.creatorId == creatorId)
+                  .toList();
+              final delivered =
+                  mine.where((cp) => cp.isDelivered).toList();
+              final rated =
+                  delivered.where((cp) => cp.rating != null).toList();
+              final ratingAvg = rated.isEmpty
+                  ? null
+                  : rated.map((cp) => cp.rating!).reduce((a, b) => a + b) /
+                      rated.length;
+              return ListView(padding: const EdgeInsets.all(16), children: [
+                Container(
+                  height: 104,
+                  decoration: BoxDecoration(
+                    color: MarketplaceTheme.card2,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  alignment: Alignment.topRight,
+                  padding: const EdgeInsets.all(8),
+                  child: cr.isFeatured
+                      ? const MPBadge('Featured')
+                      : null,
+                ),
+                Transform.translate(
+                  offset: const Offset(0, -24),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Container(
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                              color: MarketplaceTheme.bg, width: 3),
+                          borderRadius: BorderRadius.circular(31),
+                        ),
+                        child: CreatorAvatar(
+                            initials: cr.initials, size: 62),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(cr.displayName,
+                                style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.bold)),
+                            Text(
+                                '${cr.creatorName} · ${cr.handle}',
+                                style: const TextStyle(
+                                    color: MarketplaceTheme.muted)),
+                            Text(cr.city,
+                                style: const TextStyle(
+                                    color: MarketplaceTheme.muted)),
+                          ],
+                        ),
+                      ),
+                      _FollowButton(creatorId: creatorId),
+                    ],
+                  ),
+                ),
+                if (cr.bio != null) Text(cr.bio!),
+                if (cr.phone != null) ...[
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    OutlinedButton(
+                      onPressed: () async {
+                        final uri = Uri.parse('tel:${cr.phone}');
+                        if (await canLaunchUrl(uri)) {
+                          await launchUrl(uri);
+                        }
+                      },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 36),
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      child: const Text('Call', softWrap: false),
+                    ),
+                    const SizedBox(width: 8),
+                    Text('Direct call: ${cr.phone}',
+                        style: const TextStyle(
+                            color: MarketplaceTheme.muted)),
+                  ]),
+                ],
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    _Stat(cr.followersText ?? 'n/a', 'Followers'),
+                    _Stat(
+                        ratingAvg == null
+                            ? 'n/a'
+                            : '★${ratingAvg.toStringAsFixed(1)} · ${rated.length} reviews',
+                        'Rating'),
+                    _Stat('${delivered.length}', 'Bookings done'),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                if (creatorId == 'kya-bro') ...[
+                  const Text('Recent viral video',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  StreamBuilder<List<ViralPick>>(
+                    stream: FirestoreService.viralPicksStream(),
+                    builder: (c, vsnap) {
+                      final picks = vsnap.data ?? [];
+                      if (picks.isEmpty) {
+                        return const Card(
+                          child: ListTile(
+                            title: Text('Recent viral video'),
+                            subtitle:
+                                Text('Viral pick updated by owner.'),
+                          ),
+                        );
+                      }
+                      final v = picks.first;
+                      return Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.play_circle),
+                          title: Text(v.title ?? 'Untitled video'),
+                          subtitle: v.note == null
+                              ? null
+                              : Text(v.note!),
+                          onTap: v.videoUrl == null
+                              ? null
+                              : () async {
+                                  final uri = Uri.parse(v.videoUrl!);
+                                  if (await canLaunchUrl(uri)) {
+                                    await launchUrl(uri,
+                                        mode: LaunchMode
+                                            .externalApplication);
+                                  }
+                                },
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                const Text('Engagement this month',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                _EngagementGrid(
+                  views: cr.monthViews,
+                  likes: cr.monthLikes,
+                  comments: cr.monthComments,
+                  shares: cr.monthShares,
+                ),
+                const SizedBox(height: 12),
+                const Text('Engagement this week',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                _EngagementGrid(
+                  views: cr.weekViews,
+                  likes: cr.weekLikes,
+                  comments: cr.weekComments,
+                  shares: cr.weekShares,
+                ),
+                const SizedBox(height: 16),
+                const Text('Services and prices',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                if (creatorId == 'kya-bro')
+                  _KyaBroPlans()
+                else
+                  const Card(
+                    child: ListTile(
+                      title: Text('Prices set by the creator'),
+                      subtitle: Text(
+                          'This creator has not published service prices yet.'),
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                AmberButton(
+                  label: 'Book ${cr.displayName}',
+                  onPressed: () => MarketplaceNavigation.openBooking
+                      ?.call(context, cr.id, cr.displayName),
+                ),
+              ]);
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  final String value;
+  final String label;
+  const _Stat(this.value, this.label);
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        Text(value,
+            softWrap: false,
+            style:
+                const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+        Text(label,
+            style: const TextStyle(
+                color: MarketplaceTheme.muted, fontSize: 12)),
+      ]);
+}
+
+class _EngagementGrid extends StatelessWidget {
+  final int? views, likes, comments, shares;
+  const _EngagementGrid({this.views, this.likes, this.comments, this.shares});
+  @override
+  Widget build(BuildContext context) {
+    Widget cell(String label, int? v) => Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: MarketplaceTheme.card,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(v == null ? 'n/a' : _compact(v),
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+              Text(label,
+                  style: const TextStyle(
+                      color: MarketplaceTheme.muted, fontSize: 12)),
+            ],
+          ),
+        );
+    return GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 8,
+      crossAxisSpacing: 8,
+      childAspectRatio: 2.6,
+      children: [
+        cell('Views', views),
+        cell('Likes', likes),
+        cell('Comments', comments),
+        cell('Shares', shares),
+      ],
+    );
+  }
+
+  String _compact(int v) {
+    if (v >= 1000000) return '${(v / 1000000).toStringAsFixed(1)}M';
+    if (v >= 1000) return '${(v / 1000).toStringAsFixed(1)}K';
+    return '$v';
+  }
+}
+
+/// Services list for Kya Bro: the owner's global plans (v1). Other
+/// creators show their own prices once per-creator plans exist; until then
+/// the profile says so instead of inventing prices.
+class _KyaBroPlans extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<Plan>>(
+      stream: FirestoreService.plansStream(),
+      builder: (c, s) {
+        final plans = s.data ?? [];
+        if (plans.isEmpty) {
+          return const Card(
+            child: ListTile(
+              title: Text('Prices set by the creator'),
+              subtitle:
+                  Text('No service prices published yet. The owner sets them in the admin app.'),
+            ),
+          );
+        }
+        return Column(
+          children: plans.map((p) => Card(
+            child: ListTile(
+              title: Text(p.name),
+              subtitle: Text(
+                  '${p.kind}${p.durationSeconds != null ? ' · ${p.durationSeconds}s' : ''}${p.storyCount != null ? ' · x${p.storyCount}' : ''}'),
+              trailing: Text(inr(p.basePrice),
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          )).toList(),
+        );
+      },
+    );
+  }
+}
+
+/// Follow is per device: the FCM token is the device identity we already
+/// register. Tapping toggles a real Firestore document; the state survives
+/// reloads. With no token (notifications unavailable) the button says so.
+class _FollowButton extends StatefulWidget {
+  final String creatorId;
+  const _FollowButton({required this.creatorId});
+  @override
+  State<_FollowButton> createState() => _FollowButtonState();
+}
+
+class _FollowButtonState extends State<_FollowButton> {
+  bool _busy = false;
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<bool>(
+      stream: MarketplaceService.followStream(widget.creatorId),
+      builder: (c, s) {
+        final following = s.data ?? false;
+        return OutlinedButton(
+          onPressed: _busy
+              ? null
+              : () async {
+                  setState(() => _busy = true);
+                  try {
+                    await MarketplaceService.toggleFollow(
+                        widget.creatorId, !following);
+                  } catch (e) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Follow failed: $e')));
+                    }
+                  } finally {
+                    if (mounted) setState(() => _busy = false);
+                  }
+                },
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 36),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+          ),
+          child: Text(following ? 'Following' : 'Follow', softWrap: false),
+        );
+      },
+    );
+  }
+}
+
+// ---------------- Ranking ----------------
+
+class RankingPage extends StatefulWidget {
+  final OpenScreen onOpen;
+  const RankingPage({super.key, required this.onOpen});
+  @override
+  State<RankingPage> createState() => _RankingPageState();
+}
+
+class _RankingPageState extends State<RankingPage> {
+  String _period = 'month'; // month | week | all
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final windowStart = _period == 'month'
+        ? now.subtract(const Duration(days: 30))
+        : _period == 'week'
+            ? now.subtract(const Duration(days: 7))
+            : null;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Top creators')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        const Text('Public leaderboard',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        const Text('Ranks update live from delivered campaigns in the selected period.',
+            style: TextStyle(color: MarketplaceTheme.muted)),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, children: [
+          ChoiceChip(
+              label: const Text('This month', softWrap: false),
+              selected: _period == 'month',
+              onSelected: (_) => setState(() => _period = 'month')),
+          ChoiceChip(
+              label: const Text('This week', softWrap: false),
+              selected: _period == 'week',
+              onSelected: (_) => setState(() => _period = 'week')),
+          ChoiceChip(
+              label: const Text('All time', softWrap: false),
+              selected: _period == 'all',
+              onSelected: (_) => setState(() => _period = 'all')),
+        ]),
+        const SizedBox(height: 12),
+        StreamBuilder<List<Campaign>>(
+          stream: MarketplaceService.campaignsStream(),
+          builder: (c, csnap) {
+            final delivered = (csnap.data ?? []).where((cp) {
+              if (!cp.isDelivered) return false;
+              if (windowStart == null) return true;
+              return cp.deliveredAt != null &&
+                  !cp.deliveredAt!.isBefore(windowStart);
+            }).toList();
+            final ranks = rankCreators(delivered);
+            if (ranks.isEmpty) {
+              return const EmptyState(
+                title: 'No rankings yet',
+                body:
+                    'Ranks appear once creators finish paid bookings in this period.',
+              );
+            }
+            return StreamBuilder<List<Creator>>(
+              stream: MarketplaceService.creatorsStream(),
+              builder: (c, crsnap) {
+                final creators = {
+                  for (final cr in crsnap.data ?? []) cr.id: cr
+                };
+                return Column(
+                  children: ranks.asMap().entries.map((e) {
+                    final rank = e.key + 1;
+                    final r = e.value;
+                    final cr = creators[r.creatorId];
+                    final name = cr?.displayName ?? r.creatorId;
+                    return Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Row(children: [
+                          Text('$rank',
+                              style: const TextStyle(
+                                  fontSize: 20, fontWeight: FontWeight.bold)),
+                          const SizedBox(width: 12),
+                          CreatorAvatar(
+                              initials: cr?.initials ?? '?', size: 40),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(children: [
+                                  Flexible(
+                                    child: Text(name,
+                                        softWrap: false,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold)),
+                                  ),
+                                  if (cr?.isFeatured == true) ...[
+                                    const SizedBox(width: 6),
+                                    const MPBadge('Featured'),
+                                  ],
+                                ]),
+                                Text(
+                                    '★${r.ratingAvg.toStringAsFixed(1)} · ${r.completed} bookings done',
+                                    style: const TextStyle(
+                                        color: MarketplaceTheme.muted,
+                                        fontSize: 13)),
+                              ],
+                            ),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => CreatorProfilePage(
+                                  creatorId: r.creatorId,
+                                  onOpen: widget.onOpen,
+                                ),
+                              ),
+                            ),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 36),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                            ),
+                            child: const Text('Approach', softWrap: false),
+                          ),
+                        ]),
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            );
+          },
+        ),
+        const SizedBox(height: 16),
+        const Text('How ranking works',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        const _RuleCard('Completed bookings count the most',
+            'Finished and delivered campaigns move a creator up.'),
+        const _RuleCard('Ratings from real clients',
+            'Only clients with a paid booking can rate.'),
+        const _RuleCard('On time delivery helps',
+            'Repeated delays pull the rank down.'),
+        const _RuleCard('Featured is separate',
+            'Paying for Featured adds a badge on browse. It never changes the rank.'),
+      ]),
+    );
+  }
+}
+
+class _RuleCard extends StatelessWidget {
+  final String title;
+  final String body;
+  const _RuleCard(this.title, this.body);
+  @override
+  Widget build(BuildContext context) => Card(
+        child: ListTile(
+          title: Text(title),
+          subtitle: Text(body),
+        ),
+      );
+}
+
+// ---------------- Notifications ----------------
+
+class NotificationsPage extends StatelessWidget {
+  final OpenScreen onOpen;
+  const NotificationsPage({super.key, required this.onOpen});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Notifications'),
+        actions: [
+          TextButton(
+            onPressed: () =>
+                MarketplaceService.markAllNotificationsRead('client'),
+            child: const Text('Mark all read'),
+          ),
+        ],
+      ),
+      body: StreamBuilder<List<AppNotification>>(
+        stream: MarketplaceService.notificationsStream('client'),
+        builder: (c, s) {
+          final items = s.data ?? [];
+          if (items.isEmpty) {
+            return const EmptyState(
+              title: 'No notifications yet',
+              body:
+                  'Booking updates, delay alerts and delivery notices appear here. Tap any item to open its screen.',
+            );
+          }
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              const Text('Tap any item to open its screen',
+                  style: TextStyle(color: MarketplaceTheme.muted)),
+              const SizedBox(height: 8),
+              ...items.map((n) => Card(
+                    color: n.read
+                        ? MarketplaceTheme.card
+                        : MarketplaceTheme.card2,
+                    child: ListTile(
+                      leading: Icon(
+                        n.screen == 'chat'
+                            ? Icons.chat_bubble_outline
+                            : n.screen == 'payment'
+                                ? Icons.payments_outlined
+                                : n.title
+                                        .toLowerCase()
+                                        .contains('delay')
+                                    ? Icons.warning_amber_outlined
+                                    : Icons.check_circle_outline,
+                        color: n.title.toLowerCase().contains('delay')
+                            ? MarketplaceTheme.amber
+                            : Colors.white,
+                      ),
+                      title: Text(n.title,
+                          style: TextStyle(
+                              fontWeight: n.read
+                                  ? FontWeight.normal
+                                  : FontWeight.bold)),
+                      subtitle: Text('${n.body}\nOpens: ${_screenName(n.screen)}',
+                          style: const TextStyle(
+                              color: MarketplaceTheme.muted)),
+                      isThreeLine: true,
+                      onTap: () {
+                        MarketplaceService.markNotificationRead(n.id);
+                        onOpen(n.screen, n.refId);
+                      },
+                    ),
+                  )),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  String _screenName(String screen) {
+    switch (screen) {
+      case 'chat':
+        return 'Chat';
+      case 'payment':
+        return 'Payment receipt';
+      case 'booking':
+        return 'Booking detail';
+      case 'ranking':
+        return 'Top creators';
+      case 'campaign':
+      default:
+        return 'Campaign detail';
+    }
+  }
+}
+
+// ---------------- More ----------------
+
+class MorePage extends StatelessWidget {
+  final OpenScreen onOpen;
+  const MorePage({super.key, required this.onOpen});
+  @override
+  Widget build(BuildContext context) {
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      const Text('More',
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 12),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.notifications_outlined),
+          title: const Text('Notifications'),
+          subtitle: const Text('Booking updates, delay alerts, delivery notices'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => NotificationsPage(onOpen: onOpen))),
+        ),
+      ),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.leaderboard_outlined),
+          title: const Text('Top creators'),
+          subtitle: const Text('Public leaderboard and ranking rules'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                  builder: (_) => RankingPage(onOpen: onOpen))),
+        ),
+      ),
+      const SizedBox(height: 12),
+      const Text(
+          'Kya Bro marketplace: creators take bookings, clients track campaigns, payments go to the creator directly by UPI.',
+          style: TextStyle(color: MarketplaceTheme.muted, fontSize: 12)),
+    ]);
+  }
+}

@@ -58,6 +58,68 @@ No preview banner, no AI badge, no AI-made marking anywhere in the app.
   field is used only for the test send tapped right after typing it and
   is never stored anywhere. Booking mail uses the SMTP_PASS function
   secret (see "SMTP email" below).
+- **Campaigns** — every booking as a project with status, timeline,
+  deliverables checklist, chat thread, mark delivered, post a new
+  delivery date after a delay, rate the client view.
+- **Creators** — creator documents (identity, UPI, payout, engagement),
+  seed Kya Bro, Featured plans and purchases.
+
+## Marketplace (multi-creator)
+
+The public app is a 4-tab shell: Browse, Campaigns, Chat, More.
+
+- **Browse creators** — search, category chips, ranked list, Featured
+  cards first with the badge. Creators come from Firestore only; an
+  empty collection shows an empty state, never invented creators.
+- **Creator profile** — cover, bio, rating and reviews from real
+  delivered campaigns, viral video, week/month engagement, services
+  and packages, Book button, Call button (only when the owner set a
+  phone), Follow button.
+- **Booking** — same form as above, but for the chosen creator. The
+  booking and its campaign are created in one Firestore transaction
+  with the same id, so they never exist apart.
+- **Pay by UPI (to the creator directly)** — the creator's own UPI ID
+  from their creator document. The app builds a real `upi://pay` URI
+  (amount to 2 decimals), draws a real QR from it, and opens the UPI
+  app by deep link. Honest limit: plain UPI has no webhook, so there
+  is no automatic success/failure signal. Status is initiated, then
+  returned (user came back, result unknown), then awaiting creator
+  confirmation. Only the creator confirming receipt in the admin app
+  (Payments tab, UPI receipts) flips the booking to paid. Razorpay
+  stays the verified-status path: only a server-verified signature
+  flips a booking to paid automatically. A UPI payment is never shown
+  as successful until the creator confirms it.
+- **Campaigns** — all client projects with status chips (In progress,
+  Waiting on creator, Waiting on client, Delivered, Delayed). Display
+  status is computed: anything past its delivery time that is not
+  delivered shows Delayed. Detail shows the timeline, deliverables,
+  rating (once, after delivery), and a Message creator button.
+- **Chat** — one thread per campaign, client and creator. Sending
+  writes a real message and an inbox notification for the other side.
+  Threads are marked seen on open, which clears unread state.
+- **Notifications (FCM, free tier)** — every inbox item carries
+  `{screen, refId}`; tapping it opens the app straight to that
+  screen. The `onNotificationCreated` Cloud Function pushes every new
+  inbox item to all registered devices of the same role. Delay alerts:
+  the hourly `checkCampaignDelays` function writes a delay alert the
+  first time a campaign goes overdue, then a follow-up reminder every
+  24h while it stays overdue. Posting a new delivery date clears the
+  alert cycle.
+- **Ranking (public)** — computed live from delivered campaigns only:
+  completed bookings first, then average rating, then on-time rate.
+  Featured never enters the score; it only buys a badge and browse
+  position. Period filter: this month (30 days), this week (7 days),
+  all time.
+- **Featured (paid)** — owner-set plans in the admin app (name, days,
+  price). Buying goes through the server: `createFeaturedOrder`
+  prices from the Firestore plan, `verifyFeaturedPayment` verifies the
+  Razorpay signature and only then sets `featuredUntil` on the creator
+  document and records the purchase.
+
+Collections: `creators`, `campaigns` (+ `messages` subcollection),
+`notifications`, `devices` (FCM token registry, role client/creator),
+`featuredPlans`, `featuredPurchases`. Rules in `firestore.rules`
+cover all of them.
 
 ## Firestore is the source of truth (no hardcoded display content)
 
@@ -288,31 +350,35 @@ one tap. The token is never stored in a document any app can read;
 if Firebase Auth is later added, the `content/*` write rules should
 be tightened as the existing security note describes.
 
-## Firebase app status — PREPARED, pending the owner's console step
+## Firebase app status — project exists, deploy pending owner sign-in
 
-No Firebase app has been created for Kya Bro yet, and no Google
-sign-in was attempted (the agent has no user Google credentials and
-must not ask for them). Everything else is ready: the full
-collection/document layout above, `firestore.rules`,
-`firestore.indexes.json`, `firebase.json`, the Cloud Functions in
-`functions/` (with `functions/package.json`), and the admin + public
-code paths. `.firebaserc` carries the placeholder project id
-`YOUR_FIREBASE_PROJECT_ID`; replace it in step 1.
+The Firebase project **kya-bro-booking** exists: `google-services.json`
+and `GoogleService-Info.plist` are saved in
+`~/workspace/kya-bro-firebase-config` (package
+`tech.codeair.kya_bro_booking`), and `.firebaserc` already points at
+it. What is still missing is the deploy itself: the agent has no
+Google sign-in and must not ask for one, so no `firebase deploy` has
+run yet. Everything else is ready: the full collection/document
+layout above, `firestore.rules`, `firestore.indexes.json`,
+`firebase.json`, the Cloud Functions in `functions/` (with
+`functions/package.json`), and the admin + public code paths.
 
 **Exact steps the user must do (owner steps, in order):**
 
-1. Sign in to Google/Firebase yourself and create a new Firebase
-   project (or use the Codeair apps area). In `.firebaserc`, replace
-   `YOUR_FIREBASE_PROJECT_ID` with the real project id. Add an Android
-   app (package `tech.codeair.kya_bro_booking`) and an iOS app (bundle
-   id `tech.codeair.kyaBroBooking`).
+1. Sign in to Google/Firebase yourself (`firebase login`). The project
+   already exists, so no new project is needed. Add an Android app
+   (package `tech.codeair.kya_bro_booking`) and an iOS app (bundle id
+   `tech.codeair.kyaBroBooking`) if not already added.
 2. Create a Firestore database and deploy the rules + indexes:
    `firebase deploy --only firestore`.
 3. Run `flutterfire configure` (or copy the real values) and pass them
    as `--dart-define` values, or replace the placeholder
    `FirebaseOptions` in `lib/main.dart` / `lib/main_admin.dart` with
    the generated `firebase_options.dart`. Do NOT commit real keys to
-   this public repo — use `--dart-define` at build time.
+   this public repo — use `--dart-define` at build time. CI does the
+   same from GitHub secrets (see "Android build" / workflows):
+   `FIREBASE_API_KEY`, `FIREBASE_APP_ID`, `FIREBASE_PROJECT_ID`,
+   `FIREBASE_MESSAGING_SENDER_ID`, `FIREBASE_STORAGE_BUCKET`.
 4. Deploy the functions and set the secrets (secret values are typed
    by you in your own terminal, never shared in chat):
    `firebase functions:secrets:set RAZORPAY_SECRET`
@@ -321,7 +387,11 @@ code paths. `.firebaserc` carries the placeholder project id
    then `firebase deploy --only functions`. The old
    `INSTAGRAM_ACCESS_TOKEN` secret still works as a fallback but is no
    longer the way to connect — use the Connect Instagram button (see
-   "Connect Instagram" above).
+   "Connect Instagram" above). The functions also include the
+   marketplace triggers: `onNotificationCreated` (FCM push),
+   `createFeaturedOrder` / `verifyFeaturedPayment` (Featured purchase),
+   `checkCampaignDelays` (hourly delay alerts + reminders), and the
+   booking notification writes in `onBookingCreated`.
 5. In the admin app, tap "Load starter profile content", then fill
    engagement numbers and plan prices; enter the Razorpay Key ID in
    the Payments tab; fill the SMTP screen (account

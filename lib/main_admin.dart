@@ -1,10 +1,19 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'campaigns_ui.dart';
 import 'config.dart';
 import 'firestore_service.dart';
 import 'functions_service.dart';
+import 'marketplace_models.dart';
+import 'marketplace_service.dart';
+import 'marketplace_theme.dart';
 import 'models.dart';
+import 'notification_service.dart';
+import 'payment_service.dart';
+import 'upi_service.dart';
 
 /// ADMIN APP — second entry point of the same project.
 /// Build it with: flutter build apk -t lib/main_admin.dart
@@ -26,6 +35,9 @@ Future<void> main() async {
         ),
       );
       FirestoreService.available = true;
+      try {
+        await NotificationService.init(role: 'creator');
+      } catch (_) {}
     } catch (_) {
       FirestoreService.available = false;
     }
@@ -38,7 +50,7 @@ class AdminApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'Kya Bro Admin',
-        theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
+        theme: MarketplaceTheme.theme,
         home: const AdminHome(),
       );
 }
@@ -59,19 +71,23 @@ class _AdminHomeState extends State<AdminHome> {
         body: const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('Firebase is not connected yet. Complete the Firebase console step in the README, then the admin app can manage content, plans, slots and bookings.'))),
       );
     }
-    final pages = [const DashboardPage(), const PlansPage(), const PaymentsPage(), const BookingsPage(), const ContentPage(), const SlotsPage(), const SmtpPage()];
+    final pages = [const DashboardPage(), const PlansPage(), const PaymentsPage(), const BookingsPage(), const AdminCampaignsPage(), const CreatorsPage(), const ContentPage(), const SlotsPage(), const SmtpPage()];
     return Scaffold(
       appBar: AppBar(title: const Text('Kya Bro Admin')),
       body: pages[_tab],
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _tab,
         type: BottomNavigationBarType.fixed,
+        selectedFontSize: 10,
+        unselectedFontSize: 10,
         onTap: (i) => setState(() => _tab = i),
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.dashboard), label: 'Dashboard'),
           BottomNavigationBarItem(icon: Icon(Icons.list), label: 'Plans'),
           BottomNavigationBarItem(icon: Icon(Icons.payment), label: 'Payments'),
           BottomNavigationBarItem(icon: Icon(Icons.book), label: 'Bookings'),
+          BottomNavigationBarItem(icon: Icon(Icons.grid_view), label: 'Campaigns'),
+          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Creators'),
           BottomNavigationBarItem(icon: Icon(Icons.edit), label: 'Content'),
           BottomNavigationBarItem(icon: Icon(Icons.calendar_month), label: 'Slots'),
           BottomNavigationBarItem(icon: Icon(Icons.email), label: 'SMTP'),
@@ -116,7 +132,7 @@ class DashboardPage extends StatelessWidget {
             child: const Text('Load starter profile content'),
           ),
           const SizedBox(height: 8),
-          const Text('Starter content is identity/contact only. Engagement numbers and prices are never seeded — fill them in Content / Plans so the public app never shows invented numbers.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+          const Text('Starter content is identity/contact only. Engagement numbers and prices are never seeded. Fill them in Content / Plans so the public app never shows invented numbers.', style: TextStyle(fontSize: 12, color: Colors.grey)),
         ]);
       },
     );
@@ -146,7 +162,7 @@ class _PlansPageState extends State<PlansPage> {
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('Next-day urgency multiplier (owner sets 1.25 – 1.30, default 1.25)', style: TextStyle(fontWeight: FontWeight.bold)),
+                    const Text('Next-day urgency multiplier (owner sets 1.25 to 1.30, default 1.25)', style: TextStyle(fontWeight: FontWeight.bold)),
                     Row(children: [
                       Expanded(child: TextField(controller: _mult, keyboardType: TextInputType.number, decoration: const InputDecoration(border: OutlineInputBorder()))),
                       const SizedBox(width: 8),
@@ -282,7 +298,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Key ID status: ${set ? 'SET (booking app reads it from Firebase)' : 'NOT SET — payments stay pending until you set it'}'),
+                Text('Key ID status: ${set ? 'SET (booking app reads it from Firebase)' : 'NOT SET. Payments stay pending until you set it'}'),
                 const SizedBox(height: 8),
                 TextField(controller: _key, decoration: const InputDecoration(labelText: 'Razorpay Key ID (starts with rzp_)', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
@@ -306,6 +322,72 @@ class _PaymentsPageState extends State<PaymentsPage> {
         },
       ),
       const SizedBox(height: 16),
+      const Text('UPI receipts to confirm',
+          style: TextStyle(fontWeight: FontWeight.bold)),
+      const Text(
+          'UPI has no automatic confirmation. When a client pays by UPI, the attempt shows here. Confirm receipt only after the money actually arrived in the creator UPI account.',
+          style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
+      StreamBuilder<List<Booking>>(
+        stream: FirestoreService.bookingsStream(),
+        builder: (c, s) {
+          final pending = (s.data ?? [])
+              .where((b) =>
+                  (b.upiStatus == 'initiated' ||
+                      b.upiStatus == 'returned' ||
+                      b.upiStatus == 'awaitingConfirmation') &&
+                  b.paymentStatus == 'pending_payment')
+              .toList();
+          if (pending.isEmpty) {
+            return const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('No UPI payments waiting for confirmation.'));
+          }
+          return Column(
+            children: pending.map((b) => Card(
+              child: ListTile(
+                title: Text(
+                    '${b.name}: total ${b.totalPrice == null ? 'TBD' : b.totalPrice.toString()}'),
+                subtitle: Text(
+                    'UPI attempt: ${b.upiStatus} · ${b.slotDate} ${b.slotStart}'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FilledButton(
+                      onPressed: () async {
+                        await FirestoreService.saveBookingPaymentDetails(
+                            b.id, {
+                          'paymentStatus': 'paid',
+                          'paymentVerification': 'upi_creator_confirmed',
+                        });
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text(
+                                      'UPI receipt confirmed. Booking is paid.')));
+                        }
+                      },
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 36),
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      child: const Text('Confirm receipt',
+                          softWrap: false),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () => FirestoreService
+                          .setBookingPaymentStatus(b.id, 'failed'),
+                      child: const Text('Mark failed'),
+                    ),
+                  ],
+                ),
+              ),
+            )).toList(),
+          );
+        },
+      ),
+      const SizedBox(height: 16),
       const Text('Payments by booking', style: TextStyle(fontWeight: FontWeight.bold)),
       StreamBuilder<List<Booking>>(
         stream: FirestoreService.bookingsStream(),
@@ -315,7 +397,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
           return Column(
             children: bookings.map((b) => Card(
               child: ListTile(
-                title: Text('${b.name} — total ${b.totalPrice == null ? 'TBD' : b.totalPrice.toString()}'),
+                title: Text('${b.name}: total ${b.totalPrice == null ? 'TBD' : b.totalPrice.toString()}'),
                 subtitle: Text('Payment: ${b.paymentStatus}${b.razorpayPaymentId != null ? ' • pay id ${b.razorpayPaymentId}' : ''}${b.paymentVerification != null ? ' • ${b.paymentVerification}' : ''}'),
                 trailing: PopupMenuButton<String>(
                   onSelected: (v) => FirestoreService.setBookingPaymentStatus(b.id, v),
@@ -395,7 +477,7 @@ class _SmtpPageState extends State<SmtpPage> {
             child: const Text('Save SMTP settings'),
           ),
           const SizedBox(height: 16),
-          const Text('SMTP password — test send only, never stored', style: TextStyle(fontWeight: FontWeight.bold)),
+          const Text('SMTP password, test send only, never stored', style: TextStyle(fontWeight: FontWeight.bold)),
           TextField(controller: _pass, obscureText: true, decoration: const InputDecoration(labelText: 'SMTP password / app password (not saved anywhere)', border: OutlineInputBorder())),
           const SizedBox(height: 8),
           FilledButton(
@@ -438,8 +520,8 @@ class BookingsPage extends StatelessWidget {
         return ListView(
           children: bookings.map((b) => Card(
             child: ListTile(
-              title: Text('${b.name} — ${b.type} (${b.status})'),
-              subtitle: Text('${b.slotDate} ${b.slotStart} • ${b.purpose} • urgency ${b.urgencyTier ?? '—'} (${b.multiplier ?? '—'}x) • total ${b.totalPrice == null ? 'TBD' : b.totalPrice.toString()} • payment ${b.paymentStatus}'),
+              title: Text('${b.name}: ${b.type} (${b.status})'),
+              subtitle: Text('${b.slotDate} ${b.slotStart} • ${b.purpose} • urgency ${b.urgencyTier ?? 'n/a'} (${b.multiplier ?? 'n/a'}x) • total ${b.totalPrice == null ? 'TBD' : b.totalPrice.toString()} • payment ${b.paymentStatus}'),
               trailing: PopupMenuButton<String>(
                 onSelected: (v) => FirestoreService.setBookingStatus(b.id, v),
                 itemBuilder: (_) => const [
@@ -452,7 +534,7 @@ class BookingsPage extends StatelessWidget {
                 context: context,
                 builder: (_) => AlertDialog(
                   title: Text('Booking ${b.id}'),
-                  content: Text('Name: ${b.name}\nPurpose: ${b.purpose}\nType: ${b.type}${b.storyCount != null ? ' x${b.storyCount}' : ''}${b.durationSeconds != null ? ' ${b.durationSeconds}s' : ''}\nPackage: ${b.packageKind ?? '—'}\nSlot: ${b.slotDate} ${b.slotStart}\nUrgency: ${b.urgencyTier} x${b.multiplier}\nBase: ${b.basePrice ?? 'TBD'} Total: ${b.totalPrice ?? 'TBD'}\nPayment: ${b.paymentStatus}\nStatus: ${b.status}'),
+                  content: Text('Name: ${b.name}\nPurpose: ${b.purpose}\nType: ${b.type}${b.storyCount != null ? ' x${b.storyCount}' : ''}${b.durationSeconds != null ? ' ${b.durationSeconds}s' : ''}\nPackage: ${b.packageKind ?? 'none'}\nSlot: ${b.slotDate} ${b.slotStart}\nUrgency: ${b.urgencyTier} x${b.multiplier}\nBase: ${b.basePrice ?? 'TBD'} Total: ${b.totalPrice ?? 'TBD'}\nPayment: ${b.paymentStatus}\nStatus: ${b.status}'),
                   actions: [
                     TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
                     FilledButton(onPressed: () { FirestoreService.setBookingStatus(b.id, 'confirmed'); Navigator.pop(context); }, child: const Text('Confirm')),
@@ -523,7 +605,7 @@ class _InstagramConnectCardState extends State<InstagramConnectCard> {
                     const Text('Instagram connection', style: TextStyle(fontWeight: FontWeight.bold)),
                     const SizedBox(height: 4),
                     if (!setupDone) ...[
-                      const Text('One-time owner setup is missing: enter the Meta App ID and the deployed instagramOAuthCallback function URL (see README "Connect Instagram"). Until then the Connect button stays hidden — the creator is never asked for a token.'),
+                      const Text('One-time owner setup is missing: enter the Meta App ID and the deployed instagramOAuthCallback function URL (see README "Connect Instagram"). Until then the Connect button stays hidden. The creator is never asked for a token.'),
                       const SizedBox(height: 8),
                       TextField(controller: _appId, decoration: const InputDecoration(labelText: 'Meta App ID (public identifier, not a secret)', border: OutlineInputBorder())),
                       const SizedBox(height: 8),
@@ -561,8 +643,8 @@ class _InstagramConnectCardState extends State<InstagramConnectCard> {
                       ),
                     ] else ...[
                       Text(needsReconnect
-                          ? 'Connection expired or revoked — connect again. ${conn?.lastError ?? ''}'
-                          : 'Not connected. Tap Connect, log in with the @_kya_bro_ Instagram account in the browser, and approve — no token to copy or paste.'),
+                          ? 'Connection expired or revoked. Connect again. ${conn?.lastError ?? ''}'
+                          : 'Not connected. Tap Connect, log in with the @_kya_bro_ Instagram account in the browser, and approve. No token to copy or paste.'),
                       const SizedBox(height: 8),
                       FilledButton(
                         onPressed: _busy
@@ -575,7 +657,7 @@ class _InstagramConnectCardState extends State<InstagramConnectCard> {
                                   if (url == null || url.isEmpty) throw Exception('Server did not return a login URL.');
                                   final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
                                   if (!ok) throw Exception('Could not open the browser.');
-                                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Browser opened: log in and approve, then return here — the connection appears automatically.')));
+                                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Browser opened: log in and approve, then return here. The connection appears automatically.')));
                                 } catch (e) {
                                   if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Connect failed: $e')));
                                 } finally {
@@ -624,7 +706,7 @@ class _ContentPageState extends State<ContentPage> {
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(st == null || st.isEmpty ? 'No stats stored yet.' : 'Followers: ${st.followersCount ?? '—'} • Posts: ${st.mediaCount ?? '—'} • Source: ${st.source ?? '—'}${st.updatedAtIso != null ? ' • Updated: ${st.updatedAtIso}' : ''}'),
+                Text(st == null || st.isEmpty ? 'No stats stored yet.' : 'Followers: ${st.followersCount ?? 'n/a'} • Posts: ${st.mediaCount ?? 'n/a'} • Source: ${st.source ?? 'n/a'}${st.updatedAtIso != null ? ' • Updated: ${st.updatedAtIso}' : ''}'),
                 if (st?.lastError != null) Text('Last refresh note: ${st!.lastError}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
                 const SizedBox(height: 8),
                 Row(children: [
@@ -657,7 +739,7 @@ class _ContentPageState extends State<ContentPage> {
                     child: const Text('Save manual'),
                   ),
                 ]),
-                const Text('Live fetch uses the Instagram connection above (Connect Instagram button). Without a connection the refresh reports "needs token" and writes nothing — numbers are never guessed. Manual entries are always labelled as owner-set in the public app.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                const Text('Live fetch uses the Instagram connection above (Connect Instagram button). Without a connection the refresh reports "needs token" and writes nothing. Numbers are never guessed. Manual entries are always labelled as owner-set in the public app.', style: TextStyle(fontSize: 12, color: Colors.grey)),
               ]),
             ),
           );
@@ -721,7 +803,7 @@ class _ContentPageState extends State<ContentPage> {
         },
       ),
       const SizedBox(height: 16),
-      const Text('Engagement — week / month (empty = updated-by-owner state, never guessed)', style: TextStyle(fontWeight: FontWeight.bold)),
+      const Text('Engagement, week / month (empty = updated-by-owner state, never guessed)', style: TextStyle(fontWeight: FontWeight.bold)),
       Row(children: [Expanded(child: TextField(controller: _wViews, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Week views'))), const SizedBox(width: 8), Expanded(child: TextField(controller: _wLikes, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Week likes')))]),
       Row(children: [Expanded(child: TextField(controller: _wComments, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Week comments'))), const SizedBox(width: 8), Expanded(child: TextField(controller: _wShares, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Week shares')))]),
       Row(children: [Expanded(child: TextField(controller: _mViews, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Month views'))), const SizedBox(width: 8), Expanded(child: TextField(controller: _mLikes, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Month likes')))]),
@@ -771,7 +853,7 @@ class _SlotsPageState extends State<SlotsPage> {
         FilledButton(
           onPressed: () async {
             await FirestoreService.blockDay(dayKey, _reason.text);
-            if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Day blocked — public app greys the whole day.')));
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Day blocked. Public app greys the whole day.')));
           },
           child: const Text('Block day'),
         ),
@@ -789,10 +871,10 @@ class _SlotsPageState extends State<SlotsPage> {
         stream: FirestoreService.slotsForDayStream(_day),
         builder: (c, s) {
           final slots = s.data ?? [];
-          if (slots.isEmpty) return const Padding(padding: EdgeInsets.all(16), child: Text('No slot documents yet for this day. Default day times (09:00–18:00) are bookable in the public app until booked or blocked.'));
+          if (slots.isEmpty) return const Padding(padding: EdgeInsets.all(16), child: Text('No slot documents yet for this day. Default day times (09:00 to 18:00) are bookable in the public app until booked or blocked.'));
           return Column(
             children: slots.map((slot) => ListTile(
-              title: Text('${slot.startTime} — ${slot.status}'),
+              title: Text('${slot.startTime}: ${slot.status}'),
               subtitle: slot.blockReason == null ? null : Text(slot.blockReason!),
               trailing: PopupMenuButton<String>(
                 onSelected: (v) => FirestoreService.setSlot(slot.id, {'status': v}),
@@ -803,5 +885,708 @@ class _SlotsPageState extends State<SlotsPage> {
         },
       ),
     ]);
+  }
+}
+
+// ---------------- Admin: Campaigns ----------------
+
+/// Creator-side campaign management. Every action writes to Firestore and
+/// notifies the client inbox (the FCM push itself comes from the
+/// onNotificationCreated trigger once functions are deployed).
+class AdminCampaignsPage extends StatelessWidget {
+  const AdminCampaignsPage({super.key});
+
+  Future<void> _act(BuildContext context, Campaign cp, String action) async {
+    try {
+      switch (action) {
+        case 'accept':
+          await MarketplaceService.updateCampaign(cp.id, {
+            'status': 'in_progress',
+            'acceptedAt': FieldValue.serverTimestamp(),
+          });
+          await MarketplaceService.writeNotification(
+            title: 'Creator accepted your brief',
+            body: '${cp.creatorName} accepted the ${cp.title} brief.',
+            screen: 'chat',
+            refId: cp.id,
+            role: 'client',
+          );
+        case 'waiting_client':
+          await MarketplaceService.updateCampaign(
+              cp.id, {'status': 'waiting_client'});
+          await MarketplaceService.writeNotification(
+            title: 'Creator is waiting on you',
+            body: '${cp.creatorName} needs something from you for ${cp.title}.',
+            screen: 'campaign',
+            refId: cp.id,
+            role: 'client',
+          );
+        case 'waiting_creator':
+          await MarketplaceService.updateCampaign(
+              cp.id, {'status': 'waiting_creator'});
+        case 'delivered':
+          await MarketplaceService.markDelivered(cp.id);
+          await MarketplaceService.writeNotification(
+            title: 'Delivery ready to review',
+            body: '${cp.creatorName} delivered ${cp.title}.',
+            screen: 'campaign',
+            refId: cp.id,
+            role: 'client',
+          );
+      }
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Updated.')));
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Update failed: $e')));
+      }
+    }
+  }
+
+  Future<void> _newDateDialog(BuildContext context, Campaign cp) async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: DateTime.now().add(const Duration(days: 2)),
+      firstDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 60)),
+    );
+    if (d == null || !context.mounted) return;
+    final note = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Post a new delivery date'),
+        content: TextField(
+            controller: note,
+            decoration: const InputDecoration(
+                labelText: 'Note to client (e.g. shoot moved, new date)')),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    try {
+      await MarketplaceService.postNewDeliveryDate(
+          cp.id, d, note.text.trim());
+      await MarketplaceService.writeNotification(
+        title: 'Delay alert: ${cp.title}',
+        body:
+            '${cp.creatorName} moved delivery to ${d.day}/${d.month}. Tap to see the updated timeline and reply.',
+        screen: 'campaign',
+        refId: cp.id,
+        role: 'client',
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('New date posted.')));
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Failed: $e')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<Campaign>>(
+      stream: MarketplaceService.campaignsStream(),
+      builder: (c, s) {
+        final campaigns = s.data ?? [];
+        if (campaigns.isEmpty) {
+          return const Center(
+              child: Text('No campaigns yet. Bookings from the public app appear here.'));
+        }
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: campaigns.map((cp) {
+            final st = cp.effectiveStatus(DateTime.now());
+            return Card(
+              child: ListTile(
+                title: Text('${cp.title}: ${cp.creatorName}'),
+                subtitle: Text(
+                    '${campaignStatusLabel(st)} · Due ${cp.deliveryDue == null ? 'n/a' : '${cp.deliveryDue!.day}/${cp.deliveryDue!.month}'} · Payment ${cp.paymentStatus} · ${cp.clientName}'),
+                trailing: PopupMenuButton<String>(
+                  onSelected: (v) {
+                    if (v == 'new_date') {
+                      _newDateDialog(context, cp);
+                    } else if (v == 'chat') {
+                      Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => ChatThreadPage(
+                              campaignId: cp.id,
+                              title: cp.clientName,
+                              subtitle: 'Booking ${cp.bookingId} · ${cp.type}',
+                              sender: 'creator')));
+                    } else if (v == 'deliverables') {
+                      Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) =>
+                              _DeliverablesPage(campaign: cp)));
+                    } else {
+                      _act(context, cp, v);
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'accept', child: Text('Accept brief')),
+                    PopupMenuItem(value: 'waiting_client', child: Text('Waiting on client')),
+                    PopupMenuItem(value: 'waiting_creator', child: Text('Waiting on creator')),
+                    PopupMenuItem(value: 'delivered', child: Text('Mark delivered')),
+                    PopupMenuItem(value: 'new_date', child: Text('Post new date')),
+                    PopupMenuItem(value: 'deliverables', child: Text('Deliverables')),
+                    PopupMenuItem(value: 'chat', child: Text('Message client')),
+                  ],
+                ),
+              ),
+            );
+          }).toList(),
+        );
+      },
+    );
+  }
+}
+
+class _DeliverablesPage extends StatefulWidget {
+  final Campaign campaign;
+  const _DeliverablesPage({required this.campaign});
+  @override
+  State<_DeliverablesPage> createState() => _DeliverablesPageState();
+}
+
+class _DeliverablesPageState extends State<_DeliverablesPage> {
+  final _newItem = TextEditingController();
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text('Deliverables: ${widget.campaign.title}')),
+      body: StreamBuilder<Campaign?>(
+        stream:
+            MarketplaceService.campaignStream(widget.campaign.id),
+        builder: (c, s) {
+          final cp = s.data ?? widget.campaign;
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              ...cp.deliverables.asMap().entries.map((e) => Card(
+                    child: CheckboxListTile(
+                      value: e.value['done'] == true,
+                      onChanged: (v) =>
+                          MarketplaceService.setDeliverableDone(
+                              cp.id, e.key, v ?? false),
+                      title: Text('${e.value['title'] ?? ''}'),
+                    ),
+                  )),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                    child: TextField(
+                        controller: _newItem,
+                        decoration: const InputDecoration(
+                            labelText: 'New checklist item',
+                            border: OutlineInputBorder()))),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () async {
+                    final title = _newItem.text.trim();
+                    if (title.isEmpty) return;
+                    final items = [
+                      ...cp.deliverables,
+                      {'title': title, 'done': false},
+                    ];
+                    await MarketplaceService.updateCampaign(
+                        cp.id, {'deliverables': items});
+                    _newItem.clear();
+                  },
+                  child: const Text('Add'),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              const Text(
+                  'Checked items show as done on the client campaign screen.',
+                  style:
+                      TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ---------------- Admin: Creators ----------------
+
+/// Creator management: identity, engagement, UPI settings with live QR
+/// preview, payout settings, Featured plans and purchase, and UPI receipt
+/// confirmation. Everything here writes to the creators collection the
+/// public app reads — no values are hardcoded.
+class CreatorsPage extends StatefulWidget {
+  const CreatorsPage({super.key});
+  @override
+  State<CreatorsPage> createState() => _CreatorsPageState();
+}
+
+class _CreatorsPageState extends State<CreatorsPage> {
+  String? _selectedId;
+  final _display = TextEditingController(),
+      _creator = TextEditingController(),
+      _handle = TextEditingController(),
+      _city = TextEditingController(),
+      _category = TextEditingController(),
+      _style = TextEditingController(),
+      _bio = TextEditingController(),
+      _followers = TextEditingController(),
+      _phone = TextEditingController(),
+      _upiId = TextEditingController(),
+      _upiName = TextEditingController(),
+      _upiPhone = TextEditingController(),
+      _payoutUpi = TextEditingController(),
+      _payoutBank = TextEditingController();
+  final _wViews = TextEditingController(),
+      _wLikes = TextEditingController(),
+      _wComments = TextEditingController(),
+      _wShares = TextEditingController(),
+      _mViews = TextEditingController(),
+      _mLikes = TextEditingController(),
+      _mComments = TextEditingController(),
+      _mShares = TextEditingController();
+  bool _loadedFor = false;
+  String _loadedId = '';
+
+  void _fill(Creator cr) {
+    if (_loadedFor && _loadedId == cr.id) return;
+    _loadedFor = true;
+    _loadedId = cr.id;
+    _display.text = cr.displayName;
+    _creator.text = cr.creatorName;
+    _handle.text = cr.handle;
+    _city.text = cr.city;
+    _category.text = cr.category;
+    _style.text = cr.contentStyle;
+    _bio.text = cr.bio ?? '';
+    _followers.text = cr.followersText ?? '';
+    _phone.text = cr.phone ?? '';
+    _upiId.text = cr.upiId ?? '';
+    _upiName.text = cr.upiName ?? '';
+    _upiPhone.text = cr.upiPhone ?? '';
+    _payoutUpi.text = cr.payoutUpiId ?? '';
+    _payoutBank.text = cr.payoutBank ?? '';
+    _wViews.text = cr.weekViews?.toString() ?? '';
+    _wLikes.text = cr.weekLikes?.toString() ?? '';
+    _wComments.text = cr.weekComments?.toString() ?? '';
+    _wShares.text = cr.weekShares?.toString() ?? '';
+    _mViews.text = cr.monthViews?.toString() ?? '';
+    _mLikes.text = cr.monthLikes?.toString() ?? '';
+    _mComments.text = cr.monthComments?.toString() ?? '';
+    _mShares.text = cr.monthShares?.toString() ?? '';
+  }
+
+  Future<void> _save(String id) async {
+    final upi = _upiId.text.trim();
+    if (upi.isNotEmpty && !isValidUpiId(upi)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('UPI ID looks wrong. It should read like name@bank.')));
+      return;
+    }
+    int? n(TextEditingController t) => int.tryParse(t.text);
+    await MarketplaceService.saveCreator(id, {
+      'displayName': _display.text.trim(),
+      'creatorName': _creator.text.trim(),
+      'handle': _handle.text.trim(),
+      'city': _city.text.trim(),
+      'category': _category.text.trim(),
+      'contentStyle': _style.text.trim(),
+      'bio': _bio.text.trim(),
+      'followersText': _followers.text.trim(),
+      'phone': _phone.text.trim(),
+      'upiId': upi.isEmpty ? null : upi,
+      'upiName': _upiName.text.trim(),
+      'upiPhone': _upiPhone.text.trim(),
+      'payoutUpiId': _payoutUpi.text.trim(),
+      'payoutBank': _payoutBank.text.trim(),
+      'weekViews': n(_wViews),
+      'weekLikes': n(_wLikes),
+      'weekComments': n(_wComments),
+      'weekShares': n(_wShares),
+      'monthViews': n(_mViews),
+      'monthLikes': n(_mLikes),
+      'monthComments': n(_mComments),
+      'monthShares': n(_mShares),
+    });
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Creator saved.')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<Creator>>(
+      stream: MarketplaceService.creatorsStream(),
+      builder: (c, s) {
+        final creators = s.data ?? [];
+        final selected = _selectedId == null
+            ? null
+            : creators.where((x) => x.id == _selectedId).firstOrNull;
+        if (selected != null) _fill(selected);
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          const Text('Creators',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          if (creators.isEmpty)
+            const Card(
+              child: ListTile(
+                title: Text('No creators yet'),
+                subtitle: Text(
+                    'Load the Kya Bro creator below. Other creators join by creating their creator document. Nothing is invented here.'),
+              ),
+            )
+          else
+            ...creators.map((cr) => Card(
+                  color: _selectedId == cr.id
+                      ? MarketplaceTheme.card2
+                      : MarketplaceTheme.card,
+                  child: ListTile(
+                    leading: CreatorAvatar(initials: cr.initials),
+                    title: Text(cr.displayName),
+                    subtitle: Text(
+                        '${cr.handle} · ${cr.city}${cr.isFeatured ? ' · Featured until ${cr.featuredUntil!.day}/${cr.featuredUntil!.month}' : ''}'),
+                    trailing: cr.hasUpi
+                        ? const MPBadge('UPI set', amber: false)
+                        : const Text('No UPI',
+                            style: TextStyle(
+                                color: MarketplaceTheme.muted)),
+                    onTap: () => setState(() {
+                      _selectedId = cr.id;
+                      _loadedFor = false;
+                    }),
+                  ),
+                )),
+          const SizedBox(height: 8),
+          FilledButton(
+            onPressed: () async {
+              await MarketplaceService.seedKyaBroCreator();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content: Text(
+                        'Kya Bro creator loaded (identity only). Fill engagement, prices and UPI below.')));
+              }
+              setState(() => _selectedId = 'kya-bro');
+            },
+            child: const Text('Load Kya Bro creator'),
+          ),
+          if (selected != null) ...[
+            const SizedBox(height: 16),
+            Text('Edit ${selected.displayName}',
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            TextField(controller: _display, decoration: const InputDecoration(labelText: 'Display name')),
+            TextField(controller: _creator, decoration: const InputDecoration(labelText: 'Creator name')),
+            TextField(controller: _handle, decoration: const InputDecoration(labelText: 'Handle')),
+            TextField(controller: _city, decoration: const InputDecoration(labelText: 'City')),
+            TextField(controller: _category, decoration: const InputDecoration(labelText: 'Category (Comedy, Fashion, Food…)')),
+            TextField(controller: _style, decoration: const InputDecoration(labelText: 'Content style')),
+            TextField(controller: _bio, decoration: const InputDecoration(labelText: 'Bio')),
+            TextField(controller: _followers, decoration: const InputDecoration(labelText: 'Followers text (e.g. 32.4K followers)')),
+            TextField(controller: _phone, decoration: const InputDecoration(labelText: 'Phone (public bio number)')),
+            const SizedBox(height: 12),
+            const Text('Engagement (owner-entered, shown as-is)',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            Row(children: [Expanded(child: TextField(controller: _wViews, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Week views'))), const SizedBox(width: 8), Expanded(child: TextField(controller: _wLikes, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Week likes')))]),
+            Row(children: [Expanded(child: TextField(controller: _wComments, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Week comments'))), const SizedBox(width: 8), Expanded(child: TextField(controller: _wShares, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Week shares')))]),
+            Row(children: [Expanded(child: TextField(controller: _mViews, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Month views'))), const SizedBox(width: 8), Expanded(child: TextField(controller: _mLikes, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Month likes')))]),
+            Row(children: [Expanded(child: TextField(controller: _mComments, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Month comments'))), const SizedBox(width: 8), Expanded(child: TextField(controller: _mShares, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Month shares')))]),
+            const SizedBox(height: 12),
+            const Text('UPI settings: money goes to this UPI ID',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            TextField(controller: _upiId, decoration: const InputDecoration(labelText: 'UPI ID (e.g. name@okhdfc)')),
+            TextField(controller: _upiName, decoration: const InputDecoration(labelText: 'Name on UPI account')),
+            TextField(controller: _upiPhone, decoration: const InputDecoration(labelText: 'UPI mobile number')),
+            const SizedBox(height: 8),
+            if (isValidUpiId(_upiId.text))
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(children: [
+                    const Text('Your payment QR preview',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    Container(
+                      color: Colors.white,
+                      padding: const EdgeInsets.all(8),
+                      child: QrImageView(
+                        data:
+                            'upi://pay?pa=${Uri.encodeComponent(_upiId.text.trim())}&pn=${Uri.encodeComponent(_upiName.text.trim().isEmpty ? selected.displayName : _upiName.text.trim())}&cu=INR',
+                        version: QrVersions.auto,
+                        size: 140,
+                        backgroundColor: Colors.white,
+                      ),
+                    ),
+                    const Text(
+                        'Clients see this QR with the booking amount filled in.',
+                        style: TextStyle(
+                            color: MarketplaceTheme.muted, fontSize: 12)),
+                  ]),
+                ),
+              ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () async {
+                final upi = _upiId.text.trim();
+                if (!isValidUpiId(upi)) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      content: Text('Enter a valid UPI ID first.')));
+                  return;
+                }
+                final uri = buildUpiUri(
+                    upiId: upi, amount: 1, note: 'Kya Bro UPI test');
+                final ok = await launchUpi(uri);
+                if (!ok && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      content: Text('No UPI app found on this phone.')));
+                }
+              },
+              child: const Text('Send test payment ₹1'),
+            ),
+            const SizedBox(height: 12),
+            const Text('Payout settings',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            TextField(controller: _payoutUpi, decoration: const InputDecoration(labelText: 'Payout UPI ID')),
+            TextField(controller: _payoutBank, decoration: const InputDecoration(labelText: 'Bank account (e.g. HDFC Bank, ending 4821)')),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () => _save(selected.id),
+              child: const Text('Save creator'),
+            ),
+            const SizedBox(height: 16),
+            _FeaturedSection(creatorId: selected.id),
+          ],
+        ]);
+      },
+    );
+  }
+}
+
+/// Featured plans (owner-set prices) + purchase via Razorpay. Featured is
+/// paid visibility only: it never changes the rank. Purchase is verified
+/// server-side; only a verified payment sets featuredUntil.
+class _FeaturedSection extends StatefulWidget {
+  final String creatorId;
+  const _FeaturedSection({required this.creatorId});
+  @override
+  State<_FeaturedSection> createState() => _FeaturedSectionState();
+}
+
+class _FeaturedSectionState extends State<_FeaturedSection> {
+  final _name = TextEditingController();
+  final _days = TextEditingController(text: '14');
+  final _price = TextEditingController();
+  bool _paying = false;
+  final PaymentService _payment = PaymentService();
+
+  @override
+  void initState() {
+    super.initState();
+    _payment.init();
+  }
+
+  @override
+  void dispose() {
+    _payment.dispose();
+    super.dispose();
+  }
+
+  Future<void> _buy(FeaturedPlan plan) async {
+    if (plan.price == null || plan.price! <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('This plan has no price yet. Set one first.')));
+      return;
+    }
+    setState(() => _paying = true);
+    try {
+      final order = await FunctionsService.createFeaturedOrder(
+          creatorId: widget.creatorId, planId: plan.id);
+      final orderId = order['orderId'] as String?;
+      final keyId = order['keyId'] as String?;
+      if (orderId == null || keyId == null) {
+        throw Exception('Server did not return an order. Deploy Cloud Functions first (see README).');
+      }
+      _payment.onSuccess = (pid, oid, sig) async {
+        try {
+          final v = await FunctionsService.verifyFeaturedPayment(
+            creatorId: widget.creatorId,
+            planId: plan.id,
+            paymentId: pid,
+            orderId: oid,
+            signature: sig,
+          );
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(v['verified'] == true
+                    ? 'Featured is live.'
+                    : 'Payment could not be verified. Featured not activated.')));
+          }
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Verification pending: $e')));
+          }
+        } finally {
+          if (mounted) setState(() => _paying = false);
+        }
+      };
+      _payment.onFailure = (m) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('Payment: $m')));
+        }
+        if (mounted) setState(() => _paying = false);
+      };
+      final opened = _payment.openCheckoutWithOrder(
+        keyId: keyId,
+        orderId: orderId,
+        amountInr: plan.price!,
+        bookingId: 'featured_${plan.id}',
+        name: 'Kya Bro Featured',
+      );
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Checkout could not open.')));
+        setState(() => _paying = false);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Featured buy failed: $e')));
+      }
+      if (mounted) setState(() => _paying = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<Creator?>(
+      stream: MarketplaceService.creatorStream(widget.creatorId),
+      builder: (c, csnap) {
+        final cr = csnap.data;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Featured',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            if (cr?.isFeatured == true)
+              Card(
+                child: ListTile(
+                  title: const Text('Featured is live'),
+                  subtitle: Text(
+                      'Ends ${cr!.featuredUntil!.day}/${cr.featuredUntil!.month} · ${cr.featuredUntil!.difference(DateTime.now()).inDays} days left'),
+                ),
+              )
+            else
+              const Card(
+                child: ListTile(
+                  title: Text('Not featured'),
+                  subtitle: Text(
+                      'Featured cards show first in browse with the badge. It never changes the rank.'),
+                ),
+              ),
+            const SizedBox(height: 8),
+            StreamBuilder<List<FeaturedPlan>>(
+              stream: MarketplaceService.featuredPlansStream(),
+              builder: (c, s) {
+                final plans = s.data ?? [];
+                if (plans.isEmpty) {
+                  return const Text(
+                      'No Featured plans yet. Add one below. Prices are set by the owner, never hardcoded.',
+                      style: TextStyle(color: MarketplaceTheme.muted));
+                }
+                return Column(
+                  children: plans.map((p) => Card(
+                    child: ListTile(
+                      title: Text('${p.name} · ${p.days} days'),
+                      subtitle: Text(p.price == null
+                          ? 'Price not set'
+                          : inr(p.price)),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          FilledButton(
+                            onPressed: _paying
+                                ? null
+                                : () => _buy(p),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 36),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                            ),
+                            child: Text(
+                                p.price == null
+                                    ? 'Set price'
+                                    : 'Pay ${inr(p.price)}',
+                                softWrap: false),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete),
+                            onPressed: () =>
+                                MarketplaceService.deleteFeaturedPlan(p.id),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )).toList(),
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            const Text('Add a Featured plan',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            TextField(controller: _name,
+                decoration: const InputDecoration(labelText: 'Plan name (e.g. 14 days)')),
+            Row(children: [
+              Expanded(
+                  child: TextField(
+                      controller: _days,
+                      keyboardType: TextInputType.number,
+                      decoration:
+                          const InputDecoration(labelText: 'Days'))),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: TextField(
+                      controller: _price,
+                      keyboardType: TextInputType.number,
+                      decoration:
+                          const InputDecoration(labelText: 'Price ₹'))),
+            ]),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: () async {
+                final days = int.tryParse(_days.text) ?? 0;
+                if (_name.text.trim().isEmpty || days <= 0) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      content: Text('Enter a plan name and days.')));
+                  return;
+                }
+                await MarketplaceService.saveFeaturedPlan(
+                    _name.text.trim().toLowerCase().replaceAll(' ', '_'), {
+                  'name': _name.text.trim(),
+                  'days': days,
+                  'price': double.tryParse(_price.text),
+                });
+                _name.clear();
+                _price.clear();
+              },
+              child: const Text('Save plan'),
+            ),
+          ],
+        );
+      },
+    );
   }
 }

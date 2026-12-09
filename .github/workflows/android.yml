@@ -32,22 +32,28 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
-      - run: |
+      # Firebase client config comes from GitHub secrets (never committed
+      # to this public repo). Each value is passed only when its secret
+      # is set; without them the app shows its honest not-connected
+      # banner. Secrets to set in repo Settings: FIREBASE_API_KEY,
+      # FIREBASE_APP_ID, FIREBASE_PROJECT_ID, FIREBASE_MESSAGING_SENDER_ID,
+      # FIREBASE_STORAGE_BUCKET (values from the Firebase console, or
+      # from google-services.json / GoogleService-Info.plist), plus the
+      # existing RAZORPAY_KEY_ID fallback.
+      - name: Assemble dart-defines
+        run: |
           DEFINE=""
-          if [ -n "${{ secrets.RAZORPAY_KEY_ID }}" ]; then
-            DEFINE="--dart-define=RAZORPAY_KEY_ID=${{ secrets.RAZORPAY_KEY_ID }}"
-          fi
-          flutter build apk --release $DEFINE
+          for pair in "RAZORPAY_KEY_ID:${{ secrets.RAZORPAY_KEY_ID }}" "FIREBASE_API_KEY:${{ secrets.FIREBASE_API_KEY }}" "FIREBASE_APP_ID:${{ secrets.FIREBASE_APP_ID }}" "FIREBASE_PROJECT_ID:${{ secrets.FIREBASE_PROJECT_ID }}" "FIREBASE_MESSAGING_SENDER_ID:${{ secrets.FIREBASE_MESSAGING_SENDER_ID }}" "FIREBASE_STORAGE_BUCKET:${{ secrets.FIREBASE_STORAGE_BUCKET }}"; do
+            key="${pair%%:*}"; val="${pair#*:}"
+            if [ -n "$val" ]; then DEFINE="$DEFINE --dart-define=$key=$val"; fi
+          done
+          echo "DEFINE=$DEFINE" >> "$GITHUB_ENV"
+      - run: flutter build apk --release $DEFINE
       - run: flutter build appbundle --release
       - run: |
           cp build/app/outputs/flutter-apk/app-release.apk /tmp/kya-bro-public.apk
           cp build/app/outputs/bundle/release/app-release.aab /tmp/kya-bro-public.aab
-      - run: |
-          DEFINE=""
-          if [ -n "${{ secrets.RAZORPAY_KEY_ID }}" ]; then
-            DEFINE="--dart-define=RAZORPAY_KEY_ID=${{ secrets.RAZORPAY_KEY_ID }}"
-          fi
-          flutter build apk --release -t lib/main_admin.dart $DEFINE
+      - run: flutter build apk --release -t lib/main_admin.dart $DEFINE
       - run: |
           cp build/app/outputs/flutter-apk/app-release.apk /tmp/kya-bro-admin.apk
           ls -lh /tmp/kya-bro-*.apk /tmp/kya-bro-*.aab

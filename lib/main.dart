@@ -1,17 +1,28 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'campaigns_ui.dart';
 import 'config.dart';
 import 'device_calendar_service.dart';
 import 'firestore_service.dart';
 import 'functions_service.dart';
+import 'marketplace.dart';
+import 'marketplace_models.dart';
+import 'marketplace_service.dart';
+import 'marketplace_theme.dart';
 import 'models.dart';
+import 'notification_service.dart';
 import 'payment_service.dart';
+import 'upi_service.dart';
 import 'urgency.dart';
+
+final appNavigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   if (AppConfig.firebaseConfigured) {
     try {
       await Firebase.initializeApp(
@@ -24,10 +35,25 @@ Future<void> main() async {
         ),
       );
       FirestoreService.available = true;
+      // FCM registration is best-effort: the inbox works without push.
+      try {
+        await NotificationService.init(role: 'client');
+      } catch (_) {}
     } catch (_) {
       FirestoreService.available = false;
     }
   }
+  // Booking navigation for the marketplace screens (no import cycle:
+  // marketplace.dart only holds the callback).
+  MarketplaceNavigation.openBooking =
+      (context, creatorId, creatorName) => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => BookingPage(
+                creatorId: creatorId,
+                creatorName: creatorName,
+              ),
+            ),
+          );
   runApp(const KyaBroApp());
 }
 
@@ -38,7 +64,8 @@ class KyaBroApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'Kya Bro Booking',
-        theme: ThemeData(colorSchemeSeed: Colors.deepOrange, useMaterial3: true),
+        theme: MarketplaceTheme.theme,
+        navigatorKey: appNavigatorKey,
         home: const HomeShell(),
       );
 }
@@ -51,9 +78,72 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    MarketplaceNavigation.openBrowse =
+        (_) => setState(() => _tab = 0);
+    NotificationService.onTap = openScreen;
+    // A notification that launched the app from terminated state arrives
+    // before this shell exists; consume it once here.
+    final pending = NotificationService.consumePendingTap();
+    if (pending != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+          (_) => openScreen(pending.screen, pending.refId));
+    }
+  }
+
+  /// Deep-link routing for notification taps (FCM data payload and inbox
+  /// items share these values). Unknown screens open the campaigns list;
+  /// a missing refId opens the list for that screen.
+  void openScreen(String screen, String? refId) {
+    if (!mounted) return;
+    void push(Widget page) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => page));
+      });
+    }
+    switch (screen) {
+      case 'chat':
+        setState(() => _tab = 2);
+        if (refId != null && refId.isNotEmpty) {
+          push(ChatThreadPage(
+            campaignId: refId,
+            title: 'Chat',
+            subtitle: 'Booking $refId',
+            sender: 'client',
+          ));
+        }
+      case 'campaign':
+      case 'booking':
+      case 'payment':
+        setState(() => _tab = 1);
+        if (refId != null && refId.isNotEmpty) {
+          push(CampaignDetailPage(campaignId: refId));
+        }
+      case 'ranking':
+        setState(() => _tab = 3);
+        push(RankingPage(onOpen: openScreen));
+      case 'notifications':
+        setState(() => _tab = 3);
+        push(NotificationsPage(onOpen: openScreen));
+      case 'browse':
+      default:
+        setState(() => _tab = 0);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final pages = [const HomePage(), const BookingPage()];
+    final pages = <Widget>[
+      BrowsePage(onOpen: openScreen),
+      const CampaignsPage(),
+      const ChatListPage(),
+      MorePage(onOpen: openScreen),
+    ];
     return Scaffold(
       appBar: AppBar(title: const Text('Kya Bro')),
       body: Column(children: [
@@ -64,7 +154,7 @@ class _HomeShellState extends State<HomeShell> {
             padding: const EdgeInsets.all(10),
             child: const Text(
               'Firebase is not connected yet. Content shows TBD / updated-by-owner states until the owner completes the Firebase console step (see README). No fake data is shown.',
-              style: TextStyle(fontSize: 13),
+              style: TextStyle(fontSize: 13, color: Colors.black87),
             ),
           ),
         Expanded(child: pages[_tab]),
@@ -73,189 +163,26 @@ class _HomeShellState extends State<HomeShell> {
         currentIndex: _tab,
         onTap: (i) => setState(() => _tab = i),
         items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),
-          BottomNavigationBarItem(icon: Icon(Icons.calendar_month), label: 'Book'),
+          BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
+          BottomNavigationBarItem(icon: Icon(Icons.grid_view), label: 'Campaigns'),
+          BottomNavigationBarItem(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
+          BottomNavigationBarItem(icon: Icon(Icons.menu), label: 'More'),
         ],
       ),
     );
   }
 }
 
-// ---------------- Home: profile + viral + engagement ----------------
-
-class HomePage extends StatelessWidget {
-  const HomePage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    if (!FirestoreService.available) {
-      return ListView(children: const [
-        ListTile(title: Text('Profile'), subtitle: Text('Updated by owner — connect Firebase to load content.')),
-        ListTile(title: Text('Viral video'), subtitle: Text('Updated by owner.')),
-        ListTile(title: Text('Engagement'), subtitle: Text('Updated by owner.')),
-        ListTile(title: Text('Price'), subtitle: Text('TBD (set by owner)')),
-      ]);
-    }
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      StreamBuilder<Profile?>(
-        stream: FirestoreService.profileStream(),
-        builder: (c, s) {
-          final p = s.data;
-          if (p == null || p.isEmpty) {
-            return const Card(child: ListTile(title: Text('Profile'), subtitle: Text('Updated by owner.')));
-          }
-          return Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(p.displayName, style: Theme.of(context).textTheme.headlineMedium),
-                const SizedBox(height: 4),
-                Text(p.creatorName, style: Theme.of(context).textTheme.titleMedium),
-                Text(p.handle),
-                Text(p.city),
-                const SizedBox(height: 8),
-                Text(p.contentStyle),
-                if (p.followersText != null) Text(p.followersText!),
-                if (p.bio != null) ...[const SizedBox(height: 8), Text(p.bio!)],
-                const SizedBox(height: 12),
-                Row(children: [
-                  FilledButton(
-                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BookingPage())),
-                    child: const Text('Book Kya Bro'),
-                  ),
-                  const SizedBox(width: 8),
-                  if (p.phone != null)
-                    OutlinedButton(
-                      onPressed: () async {
-                        final uri = Uri.parse('tel:${p.phone}');
-                        if (await canLaunchUrl(uri)) await launchUrl(uri);
-                      },
-                      child: const Text('Call'),
-                    ),
-                ]),
-                if (p.phone != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text('Direct call: ${p.phone}'),
-                  ),
-                if (p.email != null &&
-                    p.email!.trim().isNotEmpty &&
-                    p.email!.trim().toLowerCase() != 'to confirm')
-                  Text('Email: ${p.email}'),
-              ]),
-            ),
-          );
-        },
-      ),
-      const SizedBox(height: 12),
-      StreamBuilder<List<ViralPick>>(
-        stream: FirestoreService.viralPicksStream(),
-        builder: (c, s) {
-          final picks = s.data ?? [];
-          if (picks.isNotEmpty) {
-            return Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Recent viral videos', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ...picks.take(3).map((v) => ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(v.title ?? 'Untitled video'),
-                        subtitle: v.note == null ? null : Text(v.note!),
-                        trailing: v.videoUrl == null ? null : const Icon(Icons.play_circle),
-                        onTap: v.videoUrl == null
-                            ? null
-                            : () async {
-                                final uri = Uri.parse(v.videoUrl!);
-                                if (await canLaunchUrl(uri)) await launchUrl(uri, mode: LaunchMode.externalApplication);
-                              },
-                      )),
-                ]),
-              ),
-            );
-          }
-          return StreamBuilder<ViralPick?>(
-            stream: FirestoreService.viralStream(),
-            builder: (c, s2) {
-              final v = s2.data;
-              if (v == null || v.isEmpty) {
-                return const Card(child: ListTile(title: Text('Recent viral video'), subtitle: Text('Viral pick updated by owner.')));
-              }
-              return Card(
-                child: ListTile(
-                  title: Text(v.title!),
-                  subtitle: v.note == null ? null : Text(v.note!),
-                  trailing: v.videoUrl == null ? null : const Icon(Icons.play_circle),
-                  onTap: v.videoUrl == null
-                      ? null
-                      : () async {
-                          final uri = Uri.parse(v.videoUrl!);
-                          if (await canLaunchUrl(uri)) await launchUrl(uri, mode: LaunchMode.externalApplication);
-                        },
-                ),
-              );
-            },
-          );
-        },
-      ),
-      const SizedBox(height: 12),
-      StreamBuilder<CreatorStats?>(
-        stream: FirestoreService.statsStream(),
-        builder: (c, s) {
-          final st = s.data;
-          if (st == null || st.isEmpty) {
-            return const Card(child: ListTile(title: Text('Creator stats'), subtitle: Text('Not set yet. The owner refreshes real stats from the admin app.')));
-          }
-          final sourceLabel = st.source == 'instagram_graph'
-              ? 'Instagram (live fetch)'
-              : st.source == 'manual'
-                  ? 'Set by owner'
-                  : 'Updated by owner';
-          return Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Creator stats', style: TextStyle(fontWeight: FontWeight.bold)),
-                if (st.followersCount != null) Text('Followers: ${st.followersCount}'),
-                if (st.mediaCount != null) Text('Posts: ${st.mediaCount}'),
-                Text('$sourceLabel${st.updatedAtIso != null ? ' • updated ${st.updatedAtIso}' : ''}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                if (st.lastError != null) Text('Last refresh note: ${st.lastError}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
-              ]),
-            ),
-          );
-        },
-      ),
-      const SizedBox(height: 12),
-      StreamBuilder<Engagement?>(
-        stream: FirestoreService.engagementStream(),
-        builder: (c, s) {
-          final e = s.data;
-          if (e == null || e.isEmpty) {
-            return const Card(child: ListTile(title: Text('Engagement'), subtitle: Text('This week and this month numbers updated by owner.')));
-          }
-          Widget row(String label, int? views, int? likes, int? comments, int? shares) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Text('$label: views ${views ?? '—'}  •  likes ${likes ?? '—'}  •  comments ${comments ?? '—'}  •  shares ${shares ?? '—'}'),
-              );
-          return Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Engagement', style: TextStyle(fontWeight: FontWeight.bold)),
-                row('This week', e.weekViews, e.weekLikes, e.weekComments, e.weekShares),
-                row('This month', e.monthViews, e.monthLikes, e.monthComments, e.monthShares),
-              ]),
-            ),
-          );
-        },
-      ),
-    ]);
-  }
-}
-
 // ---------------- Booking ----------------
 
 class BookingPage extends StatefulWidget {
-  const BookingPage({super.key});
+  final String creatorId;
+  final String creatorName;
+  const BookingPage({
+    super.key,
+    this.creatorId = 'kya-bro',
+    this.creatorName = 'Kya Bro',
+  });
   @override
   State<BookingPage> createState() => _BookingPageState();
 }
@@ -317,6 +244,8 @@ class _BookingPageState extends State<BookingPage> {
       final slotId = Slot.docIdFor(_slotDay, _slotTime!);
       final slotStart = _slotDateTime();
       final bookingData = <String, dynamic>{
+        'creatorId': widget.creatorId,
+        'creatorName': widget.creatorName,
         'name': _name.text.trim(),
         'purpose': _purpose.text.trim(),
         'type': _type,
@@ -333,15 +262,38 @@ class _BookingPageState extends State<BookingPage> {
         'totalPrice': total,
         'paymentStatus': 'pending_payment',
       };
+      // The marketplace campaign for this booking: same id, created in the
+      // same transaction, so a booking and its campaign never exist apart.
+      final campaignData = <String, dynamic>{
+        'creatorId': widget.creatorId,
+        'creatorName': widget.creatorName,
+        'clientName': _name.text.trim(),
+        'title': _purpose.text.trim(),
+        'type': _type,
+        'deliveryDue': Timestamp.fromDate(_deliveryDue!),
+        'totalPrice': total,
+        'paymentStatus': 'pending_payment',
+        'purpose': _purpose.text.trim(),
+        'durationSeconds': _type == 'Video' ? _duration : null,
+        'storyCount': _type == 'Story' ? _storyCount : null,
+        'deliverables': [
+          {'title': 'Script received from client', 'done': false},
+          {'title': 'Draft video from creator', 'done': false},
+          {'title': 'Final post live on profile', 'done': false},
+        ],
+      };
       final id = await FirestoreService.bookSlotTransaction(
         bookingData: bookingData,
         slotId: slotId,
         slotData: {'date': bookingData['slotDate'], 'startTime': _slotTime, 'endTime': Slot.endTimeFor(_slotTime!), 'status': 'booked'},
+        campaignData: campaignData,
       );
       if (!mounted) return;
       Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => ConfirmationPage(
           bookingId: id,
+          creatorId: widget.creatorId,
+          creatorName: widget.creatorName,
           name: _name.text.trim(),
           type: _type,
           storyCount: _type == 'Story' ? _storyCount : null,
@@ -423,7 +375,7 @@ class _BookingPageState extends State<BookingPage> {
                       const Text('Pick a day and time (booked slots are greyed and cannot be selected)', style: TextStyle(fontWeight: FontWeight.bold)),
                       const SizedBox(height: 8),
                       Row(children: [
-                        Expanded(child: Text('Day: $dayKey${dayBlocked ? ' — blocked by owner' : ''}')),
+                        Expanded(child: Text('Day: $dayKey${dayBlocked ? ' (blocked by owner)' : ''}')),
                         TextButton(
                           onPressed: () async {
                             final picked = await showDatePicker(context: context, initialDate: _slotDay, firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 60)));
@@ -501,6 +453,7 @@ class _BookingPageState extends State<BookingPage> {
 
 class ConfirmationPage extends StatefulWidget {
   final String bookingId, name, type;
+  final String creatorId, creatorName;
   final int? storyCount, durationSeconds;
   final String? packageKind;
   final DateTime slotStart, deliveryDue;
@@ -509,6 +462,8 @@ class ConfirmationPage extends StatefulWidget {
   const ConfirmationPage({
     super.key,
     required this.bookingId,
+    required this.creatorId,
+    required this.creatorName,
     required this.name,
     required this.type,
     this.storyCount,
@@ -679,13 +634,40 @@ class _ConfirmationPageState extends State<ConfirmationPage> {
         const SizedBox(height: 8),
         OutlinedButton(
           onPressed: () async {
+            if (widget.totalPrice == null) {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Total is TBD until the owner sets a price. Payment opens once a price exists.')));
+              return;
+            }
+            final creator =
+                await MarketplaceService.creatorOnce(widget.creatorId);
+            final upiId = creator?.upiId;
+            if (!mounted) return;
+            if (upiId == null || !isValidUpiId(upiId)) {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('This creator has not set a UPI ID yet. Pay by Razorpay instead, or ask the creator to add UPI in the admin app.')));
+              return;
+            }
+            Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => UpiPaymentPage(
+                bookingId: widget.bookingId,
+                creatorId: widget.creatorId,
+                creatorName: widget.creatorName,
+                upiId: upiId,
+                amount: widget.totalPrice!,
+              ),
+            ));
+          },
+          child: const Text('Pay by UPI (to creator directly)'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: () async {
             final ok = await DeviceCalendarService().addConfirmedBooking(
-              title: 'Kya Bro booking — ${widget.type}',
+              title: 'Kya Bro booking: ${widget.type}',
               start: widget.slotStart,
               end: widget.slotStart.add(const Duration(hours: 1)),
               description: 'Booking ${widget.bookingId} for ${widget.name}. Delivery by ${widget.deliveryDue}.',
             );
-            setState(() => _calendarNote = ok ? 'Added to your phone calendar.' : 'Could not add to calendar — check calendar permission and try again.');
+            setState(() => _calendarNote = ok ? 'Added to your phone calendar.' : 'Could not add to calendar. Check calendar permission and try again.');
           },
           child: const Text('Add to my phone calendar'),
         ),
