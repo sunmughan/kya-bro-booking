@@ -366,6 +366,11 @@ class _RateRowState extends State<_RateRow> {
             children: List.generate(5, (i) {
               final star = i + 1;
               return IconButton(
+                // 5 stars at the 48px default + the Rate button overflow
+                // narrow phones; 40px still taps fine.
+                padding: EdgeInsets.zero,
+                constraints:
+                    const BoxConstraints(minWidth: 40, minHeight: 40),
                 icon: Icon(
                   star <= _picked ? Icons.star : Icons.star_border,
                   color: MarketplaceTheme.amber,
@@ -513,7 +518,29 @@ class ChatThreadPage extends StatefulWidget {
 
 class _ChatThreadPageState extends State<ChatThreadPage> {
   final _text = TextEditingController();
+  final _scroll = ScrollController();
+  int _shownCount = 0;
   bool _sending = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _text.dispose();
+    super.dispose();
+  }
+
+  /// New messages land at the bottom of the list; without this the
+  /// latest message sits below the fold until the user scrolls.
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    });
+  }
 
   @override
   void initState() {
@@ -543,6 +570,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
         role: widget.sender == 'client' ? 'creator' : 'client',
       );
       _text.clear();
+      _scrollToBottom();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -581,7 +609,12 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
                       'Say hello. Discuss the brief, share files and confirm delivery here. No phone numbers are shared.',
                 );
               }
+              if (messages.length != _shownCount) {
+                _shownCount = messages.length;
+                _scrollToBottom();
+              }
               return ListView.builder(
+                controller: _scroll,
                 padding: const EdgeInsets.all(16),
                 itemCount: messages.length,
                 itemBuilder: (c, i) {

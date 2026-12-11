@@ -13,6 +13,7 @@ import 'marketplace_theme.dart';
 import 'models.dart';
 import 'notification_service.dart';
 import 'payment_service.dart';
+import 'splash.dart';
 import 'upi_service.dart';
 import 'urgency.dart';
 
@@ -64,7 +65,7 @@ class KyaBroApp extends StatelessWidget {
         title: 'Kya Bro Booking',
         theme: MarketplaceTheme.theme,
         navigatorKey: appNavigatorKey,
-        home: const HomeShell(),
+        home: const BrandedSplash(child: HomeShell()),
       );
 }
 

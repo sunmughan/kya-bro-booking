@@ -13,6 +13,7 @@ import 'marketplace_theme.dart';
 import 'models.dart';
 import 'notification_service.dart';
 import 'payment_service.dart';
+import 'splash.dart';
 import 'upi_service.dart';
 
 /// ADMIN APP — second entry point of the same project.
@@ -51,7 +52,7 @@ class AdminApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'Kya Bro Admin',
         theme: MarketplaceTheme.theme,
-        home: const AdminHome(),
+        home: const BrandedSplash(child: AdminHome()),
       );
 }
 
@@ -72,27 +73,41 @@ class _AdminHomeState extends State<AdminHome> {
       );
     }
     final pages = [const DashboardPage(), const PlansPage(), const PaymentsPage(), const BookingsPage(), const AdminCampaignsPage(), const CreatorsPage(), const ContentPage(), const SlotsPage(), const SmtpPage()];
+    // Nine sections do not fit a bottom bar: at 10px the labels clip
+    // ("Dashbo…", "Campaig…"). A drawer shows every label in full.
+    const navItems = [
+      (Icons.dashboard, 'Dashboard'),
+      (Icons.list, 'Plans'),
+      (Icons.payment, 'Payments'),
+      (Icons.book, 'Bookings'),
+      (Icons.grid_view, 'Campaigns'),
+      (Icons.person, 'Creators'),
+      (Icons.edit, 'Content'),
+      (Icons.calendar_month, 'Slots'),
+      (Icons.email, 'SMTP'),
+    ];
     return Scaffold(
       appBar: AppBar(title: const Text('Kya Bro Admin')),
-      body: pages[_tab],
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _tab,
-        type: BottomNavigationBarType.fixed,
-        selectedFontSize: 10,
-        unselectedFontSize: 10,
-        onTap: (i) => setState(() => _tab = i),
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.dashboard), label: 'Dashboard'),
-          BottomNavigationBarItem(icon: Icon(Icons.list), label: 'Plans'),
-          BottomNavigationBarItem(icon: Icon(Icons.payment), label: 'Payments'),
-          BottomNavigationBarItem(icon: Icon(Icons.book), label: 'Bookings'),
-          BottomNavigationBarItem(icon: Icon(Icons.grid_view), label: 'Campaigns'),
-          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Creators'),
-          BottomNavigationBarItem(icon: Icon(Icons.edit), label: 'Content'),
-          BottomNavigationBarItem(icon: Icon(Icons.calendar_month), label: 'Slots'),
-          BottomNavigationBarItem(icon: Icon(Icons.email), label: 'SMTP'),
+      drawer: NavigationDrawer(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) {
+          setState(() => _tab = i);
+          Navigator.of(context).pop();
+        },
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(28, 16, 16, 8),
+            child: Text('Kya Bro Admin',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ),
+          for (var i = 0; i < navItems.length; i++)
+            NavigationDrawerDestination(
+              icon: Icon(navItems[i].$1),
+              label: Text(navItems[i].$2),
+            ),
         ],
       ),
+      body: pages[_tab],
     );
   }
 }
@@ -344,41 +359,52 @@ class _PaymentsPageState extends State<PaymentsPage> {
           }
           return Column(
             children: pending.map((b) => Card(
-              child: ListTile(
-                title: Text(
-                    '${b.name}: total ${b.totalPrice == null ? 'TBD' : b.totalPrice.toString()}'),
-                subtitle: Text(
-                    'UPI attempt: ${b.upiStatus} · ${b.slotDate} ${b.slotStart}'),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    FilledButton(
-                      onPressed: () async {
-                        await FirestoreService.saveBookingPaymentDetails(
-                            b.id, {
-                          'paymentStatus': 'paid',
-                          'paymentVerification': 'upi_creator_confirmed',
-                        });
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text(
-                                      'UPI receipt confirmed. Booking is paid.')));
-                        }
-                      },
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 36),
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 12),
-                      ),
-                      child: const Text('Confirm receipt',
-                          softWrap: false),
-                    ),
-                    const SizedBox(width: 8),
-                    TextButton(
-                      onPressed: () => FirestoreService
-                          .setBookingPaymentStatus(b.id, 'failed'),
-                      child: const Text('Mark failed'),
+                    Text(
+                        '${b.name}: total ${b.totalPrice == null ? 'TBD' : b.totalPrice.toString()}',
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                    Text(
+                        'UPI attempt: ${b.upiStatus} · ${b.slotDate} ${b.slotStart}',
+                        style: const TextStyle(
+                            color: MarketplaceTheme.muted, fontSize: 13)),
+                    const SizedBox(height: 8),
+                    // Buttons sit below the text: two side-by-side in a
+                    // ListTile trailing they overflow and clip.
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton(
+                          onPressed: () async {
+                            await FirestoreService.saveBookingPaymentDetails(
+                                b.id, {
+                              'paymentStatus': 'paid',
+                              'paymentVerification': 'upi_creator_confirmed',
+                            });
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                      content: Text(
+                                          'UPI receipt confirmed. Booking is paid.')));
+                            }
+                          },
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 36),
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          child: const Text('Confirm receipt',
+                              softWrap: false),
+                        ),
+                        TextButton(
+                          onPressed: () => FirestoreService
+                              .setBookingPaymentStatus(b.id, 'failed'),
+                          child: const Text('Mark failed'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -709,21 +735,24 @@ class _ContentPageState extends State<ContentPage> {
                 Text(st == null || st.isEmpty ? 'No stats stored yet.' : 'Followers: ${st.followersCount ?? 'n/a'} • Posts: ${st.mediaCount ?? 'n/a'} • Source: ${st.source ?? 'n/a'}${st.updatedAtIso != null ? ' • Updated: ${st.updatedAtIso}' : ''}'),
                 if (st?.lastError != null) Text('Last refresh note: ${st!.lastError}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
                 const SizedBox(height: 8),
-                Row(children: [
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () async {
-                        try {
-                          final r = await FunctionsService.refreshCreatorStats();
-                          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Stats refresh: ${r['status'] ?? r}')));
-                        } catch (e) {
-                          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Stats refresh failed: $e')));
-                        }
-                      },
-                      child: const Text('Refresh from Instagram'),
-                    ),
+                // Button on its own line: beside the field it squeezes
+                // both the label and the input to ~95px each.
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () async {
+                      try {
+                        final r = await FunctionsService.refreshCreatorStats();
+                        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Stats refresh: ${r['status'] ?? r}')));
+                      } catch (e) {
+                        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Stats refresh failed: $e')));
+                      }
+                    },
+                    child: const Text('Refresh from Instagram'),
                   ),
-                  const SizedBox(width: 8),
+                ),
+                const SizedBox(height: 8),
+                Row(children: [
                   Expanded(child: TextField(controller: _manualFollowers, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Manual followers', border: OutlineInputBorder()))),
                   const SizedBox(width: 8),
                   FilledButton(

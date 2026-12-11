@@ -4,6 +4,8 @@
 // #f79009 (ink #20130a) on primary CTAs, active chips, user chat bubbles
 // and badges only. No green anywhere. Buttons never wrap: labels are
 // short and every button/chip/badge is single-line by construction.
+// Radii follow the Meta Astryx tokens (see Conzyx Theme.kt): inner 6,
+// element 10, container 12, page 28. Spacing is a 4px grid.
 
 import 'package:flutter/material.dart';
 
@@ -48,7 +50,10 @@ class MarketplaceTheme {
         selectedColor: amber,
         labelStyle: const TextStyle(color: Colors.white),
         secondaryLabelStyle: const TextStyle(color: amberInk),
-        shape: const StadiumBorder(side: BorderSide(color: border)),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(10)),
+          side: BorderSide(color: border),
+        ),
         showCheckmark: false,
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -75,7 +80,9 @@ class MarketplaceTheme {
         style: TextButton.styleFrom(foregroundColor: amber),
       ),
       inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.all(Radius.circular(10)),
+        ),
         filled: true,
         fillColor: card,
       ),

@@ -500,15 +500,18 @@ class _Stat extends StatelessWidget {
   final String label;
   const _Stat(this.value, this.label);
   @override
-  Widget build(BuildContext context) => Column(children: [
-        Text(value,
-            softWrap: false,
-            style:
-                const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-        Text(label,
-            style: const TextStyle(
-                color: MarketplaceTheme.muted, fontSize: 12)),
-      ]);
+  Widget build(BuildContext context) => Expanded(
+        child: Column(children: [
+          Text(value,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  fontWeight: FontWeight.bold, fontSize: 14)),
+          Text(label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  color: MarketplaceTheme.muted, fontSize: 12)),
+        ]),
+      );
 }
 
 class _EngagementGrid extends StatelessWidget {
