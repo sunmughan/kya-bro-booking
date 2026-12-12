@@ -57,14 +57,47 @@ void main() {
     expect(footer.bottom, lessThanOrEqualTo(844));
   });
 
-  testWidgets('Browse header: Browse creators + bell, no app title',
+  testWidgets('Browse header: Browse creators + search + bell, no app title',
       (tester) async {
-    await tester.pumpWidget(wrap(BrowseHeader(onOpen: (_, __) {})));
+    var searched = false;
+    await tester.pumpWidget(wrap(BrowseHeader(
+      onOpen: (_, __) {},
+      onSearch: () => searched = true,
+    )));
     await tester.pumpAndSettle();
 
     expect(find.text('Browse creators'), findsOneWidget);
+    expect(find.byIcon(Icons.search), findsOneWidget);
     expect(find.byIcon(Icons.notifications_outlined), findsOneWidget);
     expect(find.text('हमर Creators'), findsNothing);
+
+    // The search icon sits inside the existing header row, after the
+    // title and before the bell: it adds no height and no extra bar.
+    // (The Row itself stretches to the Scaffold body, so the lock is
+    // on its content: every child is at most one icon-button tall.)
+    expect(
+        tester.getCenter(find.byIcon(Icons.search)).dx,
+        lessThan(
+            tester.getCenter(find.byIcon(Icons.notifications_outlined)).dx));
+    // Both header buttons are exactly one icon-button tall (48px):
+    // the search icon adds no height to the row.
+    final buttons = find.byType(IconButton).evaluate().map((e) {
+      final box = e.renderObject as RenderBox;
+      return box.size;
+    }).toList();
+    expect(buttons.length, 2);
+    expect(buttons[0].height, 48.0);
+    expect(buttons[1].height, 48.0);
+    final titleTop = tester.getRect(find.text('Browse creators')).top;
+    final subtitleBottom =
+        tester.getRect(find.text('Durg, Bhilai and nearby')).bottom;
+    // The title block itself is 49px tall (its own two text lines);
+    // both 48px buttons fit inside it, so the added search icon
+    // cannot push the header any taller than it already was.
+    expect(subtitleBottom - titleTop, lessThanOrEqualTo(49.0));
+
+    await tester.tap(find.byIcon(Icons.search));
+    expect(searched, isTrue);
   });
 
   testWidgets('Admin: AppBar title is Admin, no brand title', (tester) async {

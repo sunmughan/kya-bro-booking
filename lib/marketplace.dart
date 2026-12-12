@@ -5,13 +5,16 @@
 //
 // Navigation contract: [onOpen] routes a notification tap to its screen
 // (implemented by HomeShell in main.dart). Every button here performs its
-// real action: search filters, chips filter, Follow persists per device,
-// Book opens the real booking flow for that creator, Approach opens the
-// creator profile, Mark all read updates Firestore.
+// real action: the header search icon opens the search screen (query +
+// Category/City/Sort filters live inside search, never on Browse),
+// Follow persists per device, Book opens the real booking flow for that
+// creator, Approach opens the creator profile, Mark all read updates
+// Firestore.
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'creator_categories.dart';
 import 'creator_logic.dart';
 import 'creator_registration.dart';
 import 'firestore_service.dart';
@@ -42,12 +45,15 @@ class BrowsePage extends StatefulWidget {
   State<BrowsePage> createState() => _BrowsePageState();
 }
 
-/// Home header row: "Browse creators" + notification bell. This is the
-/// Home screen header now that the tab AppBar is gone on this tab, so
-/// the top of Home shows only this row.
+/// Home header row: "Browse creators" + search icon + notification bell.
+/// This is the Home screen header now that the tab AppBar is gone on this
+/// tab, so the top of Home shows only this row. Search lives behind the
+/// search icon: tapping it opens the search screen, which holds the query
+/// field and the Category/City/Sort filters.
 class BrowseHeader extends StatelessWidget {
   final OpenScreen onOpen;
-  const BrowseHeader({super.key, required this.onOpen});
+  final VoidCallback onSearch;
+  const BrowseHeader({super.key, required this.onOpen, required this.onSearch});
   @override
   Widget build(BuildContext context) {
     return Row(children: [
@@ -63,6 +69,11 @@ class BrowseHeader extends StatelessWidget {
         ),
       ),
       IconButton(
+        icon: const Icon(Icons.search),
+        onPressed: onSearch,
+        tooltip: 'Search',
+      ),
+      IconButton(
         icon: const Icon(Icons.notifications_outlined),
         onPressed: () => onOpen('notifications', null),
         tooltip: 'Notifications',
@@ -72,11 +83,34 @@ class BrowseHeader extends StatelessWidget {
 }
 
 class _BrowsePageState extends State<BrowsePage> {
+  // Filter state lives here but is edited only inside the search
+  // screen (opened from the header search icon); Browse itself shows
+  // no search field, no pills and no filter dropdowns.
   String _query = '';
   String _category = 'All';
   String _city = 'All';
   BrowseSort _sort = BrowseSort.featured;
-  final _search = TextEditingController();
+
+  void _openSearch(List<Creator> all) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => BrowseSearchPage(
+          creators: all,
+          query: _query,
+          category: _category,
+          city: _city,
+          sort: _sort,
+          onOpen: widget.onOpen,
+          onFiltersChanged: (q, cat, city, sort) => setState(() {
+            _query = q;
+            _category = cat;
+            _city = city;
+            _sort = sort;
+          }),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -89,26 +123,13 @@ class _BrowsePageState extends State<BrowsePage> {
             padding: const EdgeInsets.all(16),
             children: const [
               ShimmerBox(height: 56),
-              SizedBox(height: 12),
               ShimmerBox(height: 48),
-              SizedBox(height: 12),
               ShimmerBox(height: 96),
-              SizedBox(height: 12),
               ShimmerBox(height: 96),
-              SizedBox(height: 12),
               ShimmerBox(height: 96),
             ],
           );
         }
-        final categories = <String>{
-          'All',
-          for (final cr in all) if (cr.category.isNotEmpty) cr.category,
-        }.toList();
-        final cities = <String>{
-          'All',
-          for (final cr in all) if (cr.city.isNotEmpty) cr.city,
-        }.toList()
-          ..sort();
         // Category + city + search + sort, all in one pure function
         // (see filterCreators in marketplace_models.dart).
         final filtered = filterCreators(
@@ -119,7 +140,8 @@ class _BrowsePageState extends State<BrowsePage> {
           sort: _sort,
         );
         return ListView(padding: const EdgeInsets.all(16), children: [
-          BrowseHeader(onOpen: widget.onOpen),
+          BrowseHeader(
+              onOpen: widget.onOpen, onSearch: () => _openSearch(all)),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             icon: const Icon(Icons.person_add_outlined),
@@ -130,83 +152,6 @@ class _BrowsePageState extends State<BrowsePage> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _search,
-            decoration: const InputDecoration(
-              hintText: 'Search creators or categories',
-              prefixIcon: Icon(Icons.search),
-              border: OutlineInputBorder(),
-            ),
-            onChanged: (v) => setState(() => _query = v.trim()),
-          ),
-          const SizedBox(height: 12),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: categories
-                  .map((cat) => Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
-                          label: Text(cat, softWrap: false),
-                          selected: _category == cat,
-                          onSelected: (_) =>
-                              setState(() => _category = cat),
-                        ),
-                      ))
-                  .toList(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(children: [
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                initialValue: _city,
-                decoration: const InputDecoration(
-                  labelText: 'City',
-                  border: OutlineInputBorder(),
-                  contentPadding:
-                      EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                ),
-                isExpanded: true,
-                items: cities
-                    .map((c) => DropdownMenuItem(
-                          value: c,
-                          child: Text(c,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis),
-                        ))
-                    .toList(),
-                onChanged: (v) => setState(() => _city = v ?? 'All'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: DropdownButtonFormField<BrowseSort>(
-                initialValue: _sort,
-                decoration: const InputDecoration(
-                  labelText: 'Sort by',
-                  border: OutlineInputBorder(),
-                  contentPadding:
-                      EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                ),
-                isExpanded: true,
-                items: const [
-                  DropdownMenuItem(
-                      value: BrowseSort.featured,
-                      child: Text('Featured first')),
-                  DropdownMenuItem(
-                      value: BrowseSort.popularity,
-                      child: Text('Most popular')),
-                  DropdownMenuItem(
-                      value: BrowseSort.engagement,
-                      child: Text('Most engaging')),
-                ],
-                onChanged: (v) =>
-                    setState(() => _sort = v ?? BrowseSort.featured),
-              ),
-            ),
-          ]),
           const SizedBox(height: 12),
           if (all.isEmpty)
             const EmptyState(
@@ -220,23 +165,7 @@ class _BrowsePageState extends State<BrowsePage> {
               body: 'Try a different search, category, city or sort.',
             )
           else
-            ...filtered.asMap().entries.map((e) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: FadeSlideIn(
-                    delayMs: e.key * 70,
-                    child: _CreatorCard(
-                      creator: e.value,
-                      onOpen: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => CreatorProfilePage(
-                            creatorId: e.value.id,
-                            onOpen: widget.onOpen,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                )),
+            ..._creatorCards(context, filtered, widget.onOpen),
           const SizedBox(height: 8),
           const Text('Top ranked creators',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
@@ -304,6 +233,220 @@ class _BrowsePageState extends State<BrowsePage> {
           ),
         ]);
       },
+    );
+  }
+}
+
+/// Creator cards for a filtered list, shared by Browse and Search so
+/// both screens render the same card and open the same profile.
+List<Widget> _creatorCards(
+    BuildContext context, List<Creator> creators, OpenScreen onOpen) {
+  return creators.asMap().entries.map((e) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: FadeSlideIn(
+          delayMs: e.key * 70,
+          child: _CreatorCard(
+            creator: e.value,
+            onOpen: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => CreatorProfilePage(
+                  creatorId: e.value.id,
+                  onOpen: onOpen,
+                ),
+              ),
+            ),
+          ),
+        ),
+      )).toList();
+}
+
+/// Search screen, opened from the search icon in the browse header.
+/// All filtering lives here and nowhere else on Browse: the query
+/// field, the Category dropdown (All + the 47 canonical categories),
+/// the City dropdown and the Sort by dropdown. Every change applies
+/// live to the results below and is reported back through
+/// [onFiltersChanged], so going back to Browse keeps the same filter.
+class BrowseSearchPage extends StatefulWidget {
+  final List<Creator> creators;
+  final String query;
+  final String category;
+  final String city;
+  final BrowseSort sort;
+  final OpenScreen onOpen;
+  final void Function(
+      String query, String category, String city, BrowseSort sort)
+      onFiltersChanged;
+
+  const BrowseSearchPage({
+    super.key,
+    required this.creators,
+    required this.query,
+    required this.category,
+    required this.city,
+    required this.sort,
+    required this.onOpen,
+    required this.onFiltersChanged,
+  });
+
+  @override
+  State<BrowseSearchPage> createState() => _BrowseSearchPageState();
+}
+
+class _BrowseSearchPageState extends State<BrowseSearchPage> {
+  late String _query;
+  late String _category;
+  late String _city;
+  late BrowseSort _sort;
+  late final TextEditingController _search;
+
+  @override
+  void initState() {
+    super.initState();
+    _query = widget.query;
+    _category = widget.category;
+    _city = widget.city;
+    _sort = widget.sort;
+    _search = TextEditingController(text: _query);
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _apply() =>
+      widget.onFiltersChanged(_query, _category, _city, _sort);
+
+  @override
+  Widget build(BuildContext context) {
+    final cities = <String>{
+      'All',
+      for (final cr in widget.creators) if (cr.city.isNotEmpty) cr.city,
+    }.toList()
+      ..sort();
+    final filtered = filterCreators(
+      widget.creators,
+      category: _category,
+      city: _city,
+      query: _query,
+      sort: _sort,
+    );
+    return Scaffold(
+      appBar: AppBar(
+        title: TextField(
+          controller: _search,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'Search creators or categories',
+            border: InputBorder.none,
+          ),
+          onChanged: (v) => setState(() {
+            _query = v.trim();
+            _apply();
+          }),
+        ),
+        actions: [
+          if (_query.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.clear),
+              tooltip: 'Clear search',
+              onPressed: () => setState(() {
+                _search.clear();
+                _query = '';
+                _apply();
+              }),
+            ),
+        ],
+      ),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        DropdownButtonFormField<String>(
+          initialValue: _category,
+          decoration: const InputDecoration(
+            labelText: 'Category',
+            border: OutlineInputBorder(),
+            contentPadding:
+                EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          ),
+          isExpanded: true,
+          items: ['All', ...creatorCategories]
+              .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+              .toList(),
+          onChanged: (v) => setState(() {
+            _category = v ?? 'All';
+            _apply();
+          }),
+        ),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              initialValue: _city,
+              decoration: const InputDecoration(
+                labelText: 'City',
+                border: OutlineInputBorder(),
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              ),
+              isExpanded: true,
+              items: cities
+                  .map((c) => DropdownMenuItem(
+                        value: c,
+                        child: Text(c,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis),
+                      ))
+                  .toList(),
+              onChanged: (v) => setState(() {
+                _city = v ?? 'All';
+                _apply();
+              }),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: DropdownButtonFormField<BrowseSort>(
+              initialValue: _sort,
+              decoration: const InputDecoration(
+                labelText: 'Sort by',
+                border: OutlineInputBorder(),
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              ),
+              isExpanded: true,
+              items: const [
+                DropdownMenuItem(
+                    value: BrowseSort.featured,
+                    child: Text('Featured first')),
+                DropdownMenuItem(
+                    value: BrowseSort.popularity,
+                    child: Text('Most popular')),
+                DropdownMenuItem(
+                    value: BrowseSort.engagement,
+                    child: Text('Most engaging')),
+              ],
+              onChanged: (v) => setState(() {
+                _sort = v ?? BrowseSort.featured;
+                _apply();
+              }),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 12),
+        if (widget.creators.isEmpty)
+          const EmptyState(
+            title: 'No creators yet',
+            body:
+                'No creator has joined the marketplace yet. The owner adds the first creator in the admin app. Nothing here is invented.',
+          )
+        else if (filtered.isEmpty)
+          const EmptyState(
+            title: 'Nothing matches',
+            body: 'Try a different search, category, city or sort.',
+          )
+        else
+          ..._creatorCards(context, filtered, widget.onOpen),
+      ]),
     );
   }
 }
