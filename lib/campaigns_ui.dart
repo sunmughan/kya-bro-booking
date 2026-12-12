@@ -11,6 +11,8 @@
 //   payment state (initiated / returned / awaiting creator confirmation /
 //   paid / failed). It never shows a success the backend did not confirm.
 
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -188,6 +190,9 @@ class CampaignDetailPage extends StatelessWidget {
           final now = DateTime.now();
           final st = cp.effectiveStatus(now);
           final delayed = st == 'delayed';
+          // The creator never messages themselves from the client view;
+          // the client starts the chat (see chat initiation rule).
+          final viewerUid = FirebaseAuth.instance.currentUser?.uid;
           return FadeSlideIn(
             child: ListView(padding: const EdgeInsets.all(16), children: [
             Row(children: [
@@ -298,16 +303,17 @@ class CampaignDetailPage extends StatelessWidget {
               ]),
               const SizedBox(height: 16),
             ],
-            AmberButton(
-              label: 'Message creator',
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => ChatThreadPage(
-                      campaignId: cp.id,
-                      title: cp.creatorName,
-                      subtitle:
-                          'Booking ${cp.bookingId} · ${cp.type}${cp.durationSeconds != null ? ' ${cp.durationSeconds}s' : ''}',
-                      sender: 'client'))),
-            ),
+            if (viewerUid != cp.creatorId)
+              AmberButton(
+                label: 'Message creator',
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => ChatThreadPage(
+                        campaignId: cp.id,
+                        title: cp.creatorName,
+                        subtitle:
+                            'Booking ${cp.bookingId} · ${cp.type}${cp.durationSeconds != null ? ' ${cp.durationSeconds}s' : ''}',
+                        sender: 'client'))),
+              ),
             ]),
           );
         },
@@ -483,18 +489,23 @@ class _ChatListPageState extends State<ChatListPage> {
           else
             ...filtered.asMap().entries.map((e) {
               final cp = e.value;
+              final isCreator = uid == cp.creatorId;
+              final lastSeen =
+                  isCreator ? cp.creatorLastSeen : cp.clientLastSeen;
               final unread = cp.lastMessageAt != null &&
-                  cp.clientLastSeen != null &&
-                  cp.lastMessageAt!.isAfter(cp.clientLastSeen!);
+                  lastSeen != null &&
+                  cp.lastMessageAt!.isAfter(lastSeen);
+              final displayName =
+                  isCreator ? cp.clientName : cp.creatorName;
               return FadeSlideIn(
                 delayMs: e.key * 60,
                 child: Card(
                 child: ListTile(
                   leading: CreatorAvatar(
-                      initials: cp.creatorName.isEmpty
+                      initials: displayName.isEmpty
                           ? '?'
-                          : cp.creatorName[0].toUpperCase()),
-                  title: Text(cp.creatorName),
+                          : displayName[0].toUpperCase()),
+                  title: Text(displayName),
                   subtitle: Text(
                       '${cp.lastMessageText ?? 'Booking ${cp.bookingId} · ${cp.type}'}',
                       maxLines: 1,
@@ -507,10 +518,11 @@ class _ChatListPageState extends State<ChatListPage> {
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(
                       builder: (_) => ChatThreadPage(
                           campaignId: cp.id,
-                          title: cp.creatorName,
+                          title: displayName,
                           subtitle:
                               'Booking ${cp.bookingId} · ${cp.type}${cp.durationSeconds != null ? ' ${cp.durationSeconds}s' : ''}',
-                          sender: 'client'))),
+                          sender: MarketplaceService.senderForUser(
+                              uid: uid, campaign: cp, fallback: 'client')))),
                 ),
                 ),
               );
@@ -546,9 +558,17 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   final _scroll = ScrollController();
   int _shownCount = 0;
   bool _sending = false;
+  // The side the signed-in user chats as, derived from the campaign
+  // (fixes the old bug where a creator using the Chat tab sent as
+  // 'client'). Falls back to the passed sender until the stream fires.
+  String _sender = '';
+  Campaign? _campaign;
+  bool _healed = false;
+  StreamSubscription<Campaign?>? _campaignSub;
 
   @override
   void dispose() {
+    _campaignSub?.cancel();
     _scroll.dispose();
     _text.dispose();
     super.dispose();
@@ -570,7 +590,28 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   @override
   void initState() {
     super.initState();
-    MarketplaceService.markThreadSeen(widget.campaignId, widget.sender);
+    _sender = widget.sender;
+    _campaignSub =
+        MarketplaceService.campaignStream(widget.campaignId).listen((cp) {
+      if (cp == null || !mounted) return;
+      final first = _campaign == null;
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final derived = uid == null
+          ? widget.sender
+          : MarketplaceService.senderForUser(
+              uid: uid, campaign: cp, fallback: widget.sender);
+      setState(() {
+        _sender = derived;
+        _campaign = cp;
+      });
+      if (first) {
+        MarketplaceService.markThreadSeen(widget.campaignId, derived);
+      }
+      if (derived == 'client' && !_healed) {
+        _healed = true;
+        MarketplaceService.healClientMessagedFlag(widget.campaignId);
+      }
+    });
   }
 
   Future<void> _send() async {
@@ -580,7 +621,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
     try {
       await MarketplaceService.sendMessage(
         campaignId: widget.campaignId,
-        sender: widget.sender,
+        sender: _sender,
         text: text,
       );
       // Notify the other side's inbox. Push delivery itself comes from
@@ -589,18 +630,18 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       // without it the inbox item cannot be addressed, so it is skipped.
       final campaign =
           await MarketplaceService.campaignOnce(widget.campaignId);
-      final otherUid = widget.sender == 'client'
+      final otherUid = _sender == 'client'
           ? campaign?.creatorId
           : campaign?.clientUid;
       if (otherUid != null && otherUid.isNotEmpty) {
         await MarketplaceService.writeNotification(
-          title: widget.sender == 'client'
+          title: _sender == 'client'
               ? 'New message from client'
               : 'New message from creator',
           body: text.length > 80 ? '${text.substring(0, 80)}…' : text,
           screen: 'chat',
           refId: widget.campaignId,
-          role: widget.sender == 'client' ? 'creator' : 'client',
+          role: _sender == 'client' ? 'creator' : 'client',
           uid: otherUid,
         );
       }
@@ -618,7 +659,11 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
 
   @override
   Widget build(BuildContext context) {
-    final ownIsClient = widget.sender == 'client';
+    final ownIsClient = _sender == 'client';
+    // Chat initiation rule: a creator cannot write until the client
+    // has messaged in this thread.
+    final creatorBlocked =
+        _sender == 'creator' && !(_campaign?.clientMessaged ?? false);
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -638,10 +683,11 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
             builder: (c, s) {
               final messages = s.data ?? [];
               if (messages.isEmpty) {
-                return const EmptyState(
+                return EmptyState(
                   title: 'No messages yet',
-                  body:
-                      'Say hello. Discuss the brief, share files and confirm delivery here. No phone numbers are shared.',
+                  body: creatorBlocked
+                      ? 'The client starts the conversation; you will reply here once they write.'
+                      : 'Say hello. Discuss the brief, share files and confirm delivery here. No phone numbers are shared.',
                 );
               }
               if (messages.length != _shownCount) {
@@ -716,31 +762,49 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
             color: MarketplaceTheme.panel,
             border: Border(top: BorderSide(color: MarketplaceTheme.border)),
           ),
-          child: Row(children: [
-            Expanded(
-              child: TextField(
-                controller: _text,
-                decoration: const InputDecoration(
-                  hintText: 'Type a message',
-                  border: OutlineInputBorder(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (creatorBlocked)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'The client starts the chat. You can reply once they write.',
+                    style: TextStyle(color: MarketplaceTheme.muted),
+                  ),
                 ),
-                onSubmitted: (_) => _send(),
-              ),
-            ),
-            const SizedBox(width: 8),
-            SizedBox(
-              width: 48,
-              height: 48,
-              child: FilledButton(
-                onPressed: _sending ? null : _send,
-                style: FilledButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  shape: const CircleBorder(),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _text,
+                    enabled: !creatorBlocked,
+                    decoration: InputDecoration(
+                      hintText: creatorBlocked
+                          ? 'The client messages first'
+                          : 'Type a message',
+                      border: const OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => _send(),
+                  ),
                 ),
-                child: const Icon(Icons.send, size: 20),
-              ),
-            ),
-          ]),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: FilledButton(
+                    onPressed:
+                        (_sending || creatorBlocked) ? null : _send,
+                    style: FilledButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      shape: const CircleBorder(),
+                    ),
+                    child: const Icon(Icons.send, size: 20),
+                  ),
+                ),
+              ]),
+            ],
+          ),
         ),
       ]),
     );

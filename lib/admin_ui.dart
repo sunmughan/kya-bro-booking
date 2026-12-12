@@ -1193,14 +1193,22 @@ class AdminCampaignsPage extends StatelessWidget {
                       _act(context, cp, v);
                     }
                   },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'accept', child: Text('Accept brief')),
-                    PopupMenuItem(value: 'waiting_client', child: Text('Waiting on client')),
-                    PopupMenuItem(value: 'waiting_creator', child: Text('Waiting on creator')),
-                    PopupMenuItem(value: 'delivered', child: Text('Mark delivered')),
-                    PopupMenuItem(value: 'new_date', child: Text('Post new date')),
-                    PopupMenuItem(value: 'deliverables', child: Text('Deliverables')),
-                    PopupMenuItem(value: 'chat', child: Text('Message client')),
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'accept', child: Text('Accept brief')),
+                    const PopupMenuItem(value: 'waiting_client', child: Text('Waiting on client')),
+                    const PopupMenuItem(value: 'waiting_creator', child: Text('Waiting on creator')),
+                    const PopupMenuItem(value: 'delivered', child: Text('Mark delivered')),
+                    const PopupMenuItem(value: 'new_date', child: Text('Post new date')),
+                    const PopupMenuItem(value: 'deliverables', child: Text('Deliverables')),
+                    // Chat initiation rule: the creator may only reply
+                    // once the client has messaged; the thread page
+                    // composer gate is the backstop even if reached.
+                    PopupMenuItem(
+                        value: 'chat',
+                        enabled: cp.clientMessaged,
+                        child: Text(cp.clientMessaged
+                            ? 'Message client'
+                            : 'Message client (client messages first)')),
                   ],
                 ),
               ),

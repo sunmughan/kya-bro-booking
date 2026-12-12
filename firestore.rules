@@ -128,13 +128,32 @@ service cloud.firestore {
       allow update: if isSuperAdmin()
         || (isParty(resource.data)
             && request.resource.data.diff(resource.data).affectedKeys()
-                .hasNone(['rating', 'clientUid', 'creatorId', 'bookingId']));
+                .hasNone(['rating', 'clientUid', 'creatorId', 'bookingId'])
+            // clientMessaged is sticky and client-only: only the client
+            // may write it, and only to true. The creator can never
+            // set it, so the initiation gate cannot be bypassed.
+            && (!request.resource.data.diff(resource.data).affectedKeys()
+                    .hasAny(['clientMessaged'])
+                || (request.auth.uid == resource.data.clientUid
+                    && request.resource.data.clientMessaged == true)));
       allow delete: if false;
       match /messages/{message} {
         allow read: if isSuperAdmin()
           || isParty(get(/databases/$(database)/documents/campaigns/$(campaign)).data);
+        // Chat initiation rule: the client (public user) always starts
+        // a thread. The creator may only reply once the client has
+        // messaged (campaign.clientMessaged == true, set by the client's
+        // own send). A sender value must match the authenticated side,
+        // so a client cannot fake a creator message and vice versa.
+        // Super Admin (audited impersonation) is exempt.
         allow create: if isSignedIn()
-          && isParty(get(/databases/$(database)/documents/campaigns/$(campaign)).data);
+          && isParty(get(/databases/$(database)/documents/campaigns/$(campaign)).data)
+          && (isSuperAdmin()
+              || (request.auth.uid == get(/databases/$(database)/documents/campaigns/$(campaign)).data.clientUid
+                  && request.resource.data.sender == 'client')
+              || (request.auth.uid == get(/databases/$(database)/documents/campaigns/$(campaign)).data.creatorId
+                  && request.resource.data.sender == 'creator'
+                  && get(/databases/$(database)/documents/campaigns/$(campaign)).data.get('clientMessaged', false) == true));
         allow update, delete: if false;
       }
     }

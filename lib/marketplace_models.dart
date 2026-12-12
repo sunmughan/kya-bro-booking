@@ -51,6 +51,9 @@ class Campaign {
   final DateTime? lastMessageAt;
   final DateTime? clientLastSeen;
   final DateTime? creatorLastSeen;
+  // Chat initiation rule: true once the client (public user) has ever
+  // messaged in this thread. The creator may only reply after that.
+  final bool clientMessaged;
 
   const Campaign({
     required this.id,
@@ -80,6 +83,7 @@ class Campaign {
     this.lastMessageAt,
     this.clientLastSeen,
     this.creatorLastSeen,
+    this.clientMessaged = false,
   });
 
   factory Campaign.fromMap(String id, Map<String, dynamic> m) => Campaign(
@@ -113,6 +117,7 @@ class Campaign {
         lastMessageAt: (m['lastMessageAt'] as Timestamp?)?.toDate(),
         clientLastSeen: (m['clientLastSeen'] as Timestamp?)?.toDate(),
         creatorLastSeen: (m['creatorLastSeen'] as Timestamp?)?.toDate(),
+        clientMessaged: (m['clientMessaged'] as bool?) ?? false,
       );
 
   /// Display status. Delivered is final. Anything else past its delivery

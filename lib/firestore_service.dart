@@ -182,6 +182,7 @@ class FirestoreService {
           ...campaignData,
           'bookingId': bookingRef.id,
           'status': 'new',
+          'clientMessaged': false,
           'createdAt': FieldValue.serverTimestamp(),
         });
       }

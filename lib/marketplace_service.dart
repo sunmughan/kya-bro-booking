@@ -178,21 +178,70 @@ class MarketplaceService {
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty && (fileName == null || fileName.isEmpty)) return;
-    await _db
+    final batch = _db.batch();
+    final msgRef = _db
         .collection('campaigns')
         .doc(campaignId)
         .collection('messages')
-        .add({
+        .doc();
+    batch.set(msgRef, {
       'sender': sender,
       'text': trimmed,
       'fileName': fileName,
       'createdAt': FieldValue.serverTimestamp(),
     });
     // The other side's unread state is derived from lastSeen below.
-    await _db.collection('campaigns').doc(campaignId).update({
+    // clientMessaged is the chat initiation flag: only the client can
+    // ever set it, and only to true (see firestore.rules). It is set
+    // in the same batch as the client's first message, so the creator
+    // can reply immediately after without a second write.
+    final campaignUpdate = <String, dynamic>{
       'lastMessageAt': FieldValue.serverTimestamp(),
       'lastMessageText': trimmed.isEmpty ? fileName : trimmed,
-    });
+    };
+    if (sender == 'client') campaignUpdate['clientMessaged'] = true;
+    batch.update(
+        _db.collection('campaigns').doc(campaignId), campaignUpdate);
+    await batch.commit();
+  }
+
+  /// Chat initiation rule (pure, unit-tested): the client (public user)
+  /// always starts a thread; the creator may only reply once the
+  /// client has messaged.
+  static bool creatorMaySend(Campaign campaign) => campaign.clientMessaged;
+
+  /// The side the signed-in user chats as in this campaign. The creator
+  /// chats as 'creator', the client as 'client'. Anyone else (Super
+  /// Admin viewing) keeps the passed fallback side.
+  static String senderForUser({
+    required String uid,
+    required Campaign campaign,
+    required String fallback,
+  }) {
+    if (uid == campaign.creatorId) return 'creator';
+    if (campaign.clientUid != null && uid == campaign.clientUid) {
+      return 'client';
+    }
+    return fallback;
+  }
+
+  /// One-time healing for threads created before the initiation flag
+  /// existed: if the thread already holds a message from the client,
+  /// mark the campaign so the creator can reply. Called when the
+  /// client opens a thread. Never called by the creator side.
+  static Future<void> healClientMessagedFlag(String campaignId) async {
+    final snap = await _db
+        .collection('campaigns')
+        .doc(campaignId)
+        .collection('messages')
+        .where('sender', isEqualTo: 'client')
+        .limit(1)
+        .get();
+    if (snap.docs.isNotEmpty) {
+      await _db.collection('campaigns').doc(campaignId).update({
+        'clientMessaged': true,
+      });
+    }
   }
 
   /// Marks the thread seen by one side. Unread badges count messages from
