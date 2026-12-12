@@ -4,11 +4,12 @@
 //
 // Login options (all free on the Spark plan except phone SMS, see the
 // note on the phone card): Phone OTP, email + verification, Sign in
-// with Google (youtube.readonly scope — fetches the creator's YouTube
-// channel stats), Facebook login, and Instagram connect via Meta (after
-// registration — it verifies monthly views live from Meta insights).
-// No permission is asked at app start; every sign-in starts from a tap
-// on this screen.
+// with Google (youtube.readonly + yt-analytics.readonly scopes —
+// fetches the creator's YouTube channel stats and 30-day Analytics),
+// Facebook login, Instagram connect via Meta (after registration — it
+// verifies monthly views live from Meta insights), and Facebook Page
+// connect (Page insights + post totals). No permission is asked at app
+// start; every sign-in starts from a tap on this screen.
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -782,6 +783,47 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
     }
   }
 
+  Future<void> _connectFacebook() async {
+    setState(() => _busy = true);
+    try {
+      final url = await FunctionsService.getCreatorFacebookConnectUrl(
+        widget.uid,
+      );
+      final uri = Uri.parse(url);
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+      _snack(
+        'Meta login opened in your browser. Log in, pick your Facebook Page, then come back here and tap Refresh Facebook stats.',
+      );
+    } catch (e) {
+      _snack('Facebook connect failed: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _refreshFacebook() async {
+    setState(() => _busy = true);
+    try {
+      final result =
+          await FunctionsService.refreshCreatorFacebookStats(widget.uid);
+      final status = result['status'];
+      if (status == 'ok') {
+        _snack(
+          'Verified from Meta: ${result['followers'] ?? '—'} Page followers, '
+          '${result['views30d'] ?? '—'} views (last 30 days).',
+        );
+      } else {
+        _snack('Facebook refresh: ${result['message'] ?? status ?? 'failed'}');
+      }
+    } catch (e) {
+      _snack('Facebook refresh failed: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _connectYoutube() async {
     setState(() => _busy = true);
     try {
@@ -799,15 +841,48 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
       }
       final stats =
           await YoutubeService.fetchMyChannel(result.accessToken!);
-      await FirestoreService.saveCreatorAnalytics(widget.uid, {
+      final fields = <String, dynamic>{
         'youtubeChannelId': stats.channelId,
         'youtubeChannelTitle': stats.title,
         'youtubeSubscribers': stats.subscribers,
         'youtubeTotalViews': stats.totalViews,
         'youtubeUpdatedAt': DateTime.now().toIso8601String(),
-      });
+      };
+      // Analytics (last 30 days, ending yesterday — Analytics data lags
+      // ~1-2 days). When the token lacks the yt-analytics.readonly
+      // scope (older sign-in), the channel stats above are still saved
+      // and the creator is told to sign in again and approve it.
+      String analyticsNote = '';
+      try {
+        final now = DateTime.now();
+        final end = DateTime(now.year, now.month, now.day - 1);
+        final start = DateTime(end.year, end.month, end.day - 29);
+        final analytics = await YoutubeService.fetchChannelAnalytics(
+          result.accessToken!,
+          start: start,
+          end: end,
+        );
+        fields.addAll({
+          'youtubeViews30d': analytics.views,
+          'youtubeWatchMinutes30d': analytics.watchMinutes,
+          'youtubeLikes30d': analytics.likes,
+          'youtubeComments30d': analytics.comments,
+          'youtubeShares30d': analytics.shares,
+          'youtubeSubscribersGained30d': analytics.subscribersGained,
+          'youtubeSubscribersLost30d': analytics.subscribersLost,
+          'youtubeAddedToPlaylists30d': analytics.addedToPlaylists,
+          'youtubeAverageViewSeconds30d': analytics.averageViewSeconds,
+          'youtubeDaily': analytics.asDailyMaps,
+        });
+        analyticsNote =
+            ' ${analytics.views} views and ${formatWatchTime(analytics.watchMinutes)} watched in the last 30 days.';
+      } catch (_) {
+        analyticsNote =
+            ' Analytics needs the YouTube Analytics permission — sign in again and approve it.';
+      }
+      await FirestoreService.saveCreatorAnalytics(widget.uid, fields);
       _snack(
-        'YouTube verified: ${stats.title} — ${stats.subscribers ?? 'hidden'} subscribers, ${stats.totalViews ?? 'hidden'} total views.',
+        'YouTube verified: ${stats.title} — ${stats.subscribers ?? 'hidden'} subscribers, ${stats.totalViews ?? 'hidden'} total views.$analyticsNote',
       );
     } catch (e) {
       _snack('YouTube connect failed: $e');
@@ -820,6 +895,84 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
         label: Text(label, style: const TextStyle(fontSize: 12)),
         backgroundColor: ok ? Colors.green.shade100 : Colors.amber.shade100,
       );
+
+  Widget _metricRow(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(children: [
+          Expanded(
+            child: Text(label,
+                style: const TextStyle(color: Colors.grey, fontSize: 13)),
+          ),
+          Text(value,
+              style:
+                  const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+        ]),
+      );
+
+  /// One platform's 30-day growth block: totals + the last 7 days as
+  /// plain rows. [dayLine] turns one daily row into its line of text;
+  /// platforms report different fields per day, so the caller owns it.
+  /// Empty (no totals and no daily rows) renders nothing.
+  Widget _growthBlock(
+    String title,
+    List<Widget> totals,
+    List<Map<String, dynamic>> daily,
+    String Function(Map<String, dynamic>) dayLine,
+  ) {
+    if (totals.isEmpty && daily.isEmpty) return const SizedBox.shrink();
+    final recent = daily.reversed.take(7).toList().reversed.toList();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title,
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            ...totals,
+            if (recent.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const Text('Last 7 days',
+                  style:
+                      TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              ...recent.map((d) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text(dayLine(d),
+                        style: const TextStyle(fontSize: 13)),
+                  )),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Daily row for Instagram / Facebook: views + followers that day.
+  /// Missing values are left out, never shown as zero.
+  String _metaDayLine(Map<String, dynamic> d) {
+    final label = formatDayLabel('${d['date'] ?? ''}');
+    final views = (d['views'] as num?)?.toInt();
+    final followers = (d['followers'] as num?)?.toInt();
+    var line = label;
+    if (views != null) line += ' · ${formatCompact(views)} views';
+    if (followers != null) {
+      line += ' · ${formatCompact(followers)} followers';
+    }
+    return line;
+  }
+
+  /// Daily row for YouTube: views + net subscribers that day.
+  String _youtubeDayLine(Map<String, dynamic> d) {
+    final label = formatDayLabel('${d['date'] ?? ''}');
+    final views = (d['views'] as num?)?.toInt();
+    final gained = (d['subscribersGained'] as num?)?.toInt() ?? 0;
+    final lost = (d['subscribersLost'] as num?)?.toInt() ?? 0;
+    var line = label;
+    if (views != null) line += ' · ${formatCompact(views)} views';
+    line += ' · ${formatSignedCompact(gained - lost)} subs';
+    return line;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -861,6 +1014,12 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
                   ? 'Instagram connected'
                   : 'Instagram not connected',
               cr.instagramConnected,
+            ),
+            _chip(
+              cr.facebookConnected
+                  ? 'Facebook Page connected'
+                  : 'Facebook Page not connected',
+              cr.facebookConnected,
             ),
             _chip(
               cr.youtubeChannelId != null
@@ -950,14 +1109,138 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
           ),
         ]),
         const SizedBox(height: 8),
+        Row(children: [
+          Expanded(
+            child: FilledButton(
+              onPressed: _busy ? null : _connectFacebook,
+              child: const Text('Connect Facebook Page'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton(
+              onPressed: _busy ? null : _refreshFacebook,
+              child: const Text('Refresh Facebook stats'),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 8),
         FilledButton(
           onPressed: _busy ? null : _connectYoutube,
           child: const Text('Connect YouTube (Sign in with Google)'),
         ),
         const SizedBox(height: 8),
         const Text(
-          'Instagram connect logs you in on Meta and verifies your monthly views live (last 30 days, reach + impressions). Until Meta approves the app for creators you do not own, only testers added on the Meta app can connect — see README "Creator registration".',
+          'Instagram connect logs you in on Meta and verifies followers, monthly views, reach, likes, comments, saves, shares and plays live (last 30 days; engagement summed over your latest 25 posts). Facebook connect does the same for your Page (views, reach, followers, reactions, comments, shares — Facebook has no saves metric). YouTube connect fetches channel stats plus 30-day Analytics (views, watch time, likes, comments, shares, subscriber growth). Until Meta approves the app for creators you do not own, only testers added on the Meta app can connect — see README "Creator registration".',
           style: TextStyle(color: Colors.grey, fontSize: 12),
+        ),
+        const SizedBox(height: 16),
+        const Text('Growth, last 30 days',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        _growthBlock(
+          'Instagram',
+          [
+            if (cr.verifiedFollowers != null)
+              _metricRow(
+                'Followers',
+                '${formatCompact(cr.verifiedFollowers!)}${cr.instagramFollowersGrowth30d == null ? '' : ' (${formatSignedCompact(cr.instagramFollowersGrowth30d!)})'}',
+              ),
+            if (cr.verifiedMonthViews != null)
+              _metricRow('Monthly views',
+                  formatCompact(cr.verifiedMonthViews!)),
+            if (cr.instagramReach30d != null)
+              _metricRow('Reach, last 30 days',
+                  formatCompact(cr.instagramReach30d!)),
+            if (cr.instagramProfileViews30d != null)
+              _metricRow('Profile views',
+                  formatCompact(cr.instagramProfileViews30d!)),
+            if (cr.instagramLikes30d != null)
+              _metricRow('Likes (latest 25 posts)',
+                  formatCompact(cr.instagramLikes30d!)),
+            if (cr.instagramComments30d != null)
+              _metricRow('Comments (latest 25 posts)',
+                  formatCompact(cr.instagramComments30d!)),
+            if (cr.instagramSaves30d != null)
+              _metricRow('Saves (latest 25 posts)',
+                  formatCompact(cr.instagramSaves30d!)),
+            if (cr.instagramShares30d != null)
+              _metricRow('Shares (latest 25 posts)',
+                  formatCompact(cr.instagramShares30d!)),
+            if (cr.instagramPlays30d != null)
+              _metricRow('Plays (latest 25 posts)',
+                  formatCompact(cr.instagramPlays30d!)),
+          ],
+          cr.instagramDaily,
+          _metaDayLine,
+        ),
+        const SizedBox(height: 8),
+        _growthBlock(
+          'Facebook Page',
+          [
+            if (cr.facebookFollowers != null)
+              _metricRow(
+                'Followers',
+                '${formatCompact(cr.facebookFollowers!)}${cr.facebookFollowersGrowth30d == null ? '' : ' (${formatSignedCompact(cr.facebookFollowersGrowth30d!)})'}',
+              ),
+            if (cr.facebookViews30d != null)
+              _metricRow(
+                  'Views', formatCompact(cr.facebookViews30d!)),
+            if (cr.facebookReach30d != null)
+              _metricRow(
+                  'Reach', formatCompact(cr.facebookReach30d!)),
+            if (cr.facebookProfileViews30d != null)
+              _metricRow('Profile views',
+                  formatCompact(cr.facebookProfileViews30d!)),
+            if (cr.facebookLikes30d != null)
+              _metricRow('Likes (latest 25 posts)',
+                  formatCompact(cr.facebookLikes30d!)),
+            if (cr.facebookComments30d != null)
+              _metricRow('Comments (latest 25 posts)',
+                  formatCompact(cr.facebookComments30d!)),
+            if (cr.facebookShares30d != null)
+              _metricRow('Shares (latest 25 posts)',
+                  formatCompact(cr.facebookShares30d!)),
+            if (cr.facebookReactions30d != null)
+              _metricRow('Reactions (latest 25 posts)',
+                  formatCompact(cr.facebookReactions30d!)),
+          ],
+          cr.facebookDaily,
+          _metaDayLine,
+        ),
+        const SizedBox(height: 8),
+        _growthBlock(
+          'YouTube',
+          [
+            if (cr.youtubeSubscribers != null)
+              _metricRow(
+                'Subscribers',
+                '${formatCompact(cr.youtubeSubscribers!)}${cr.youtubeSubscribersGained30d == null || cr.youtubeSubscribersLost30d == null ? '' : ' (${formatSignedCompact(cr.youtubeSubscribersGained30d! - cr.youtubeSubscribersLost30d!)})'}',
+              ),
+            if (cr.youtubeTotalViews != null)
+              _metricRow('Total views',
+                  formatCompact(cr.youtubeTotalViews!)),
+            if (cr.youtubeViews30d != null)
+              _metricRow('Views, last 30 days',
+                  formatCompact(cr.youtubeViews30d!)),
+            if (cr.youtubeWatchMinutes30d != null)
+              _metricRow('Watch time, 30 days',
+                  formatWatchTime(cr.youtubeWatchMinutes30d!)),
+            if (cr.youtubeLikes30d != null)
+              _metricRow(
+                  'Likes, 30 days', formatCompact(cr.youtubeLikes30d!)),
+            if (cr.youtubeComments30d != null)
+              _metricRow('Comments, 30 days',
+                  formatCompact(cr.youtubeComments30d!)),
+            if (cr.youtubeShares30d != null)
+              _metricRow('Shares, 30 days',
+                  formatCompact(cr.youtubeShares30d!)),
+            if (cr.youtubeAddedToPlaylists30d != null)
+              _metricRow('Added to playlists, 30 days',
+                  formatCompact(cr.youtubeAddedToPlaylists30d!)),
+          ],
+          cr.youtubeDaily,
+          _youtubeDayLine,
         ),
         const SizedBox(height: 16),
         const Text('My bookings',

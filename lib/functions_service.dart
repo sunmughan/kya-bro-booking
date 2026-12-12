@@ -204,6 +204,30 @@ class FunctionsService {
       _callWorker(
           'refreshCreatorInstagramStats', {'creatorUid': creatorUid});
 
+  /// Per-creator Facebook Page connect: asks the Worker for the official
+  /// Facebook OAuth login URL for this creator (scopes pages_show_list
+  /// + pages_read_engagement + read_insights). The creator logs in in
+  /// the browser and picks a Page; the Worker callback stores the Page
+  /// token server-side, never in the app.
+  static Future<String> getCreatorFacebookConnectUrl(
+      String creatorUid) async {
+    final data =
+        await _callWorker('facebookConnectUrl', {'creatorUid': creatorUid});
+    final url = data['url'];
+    if (url is! String || url.isEmpty) {
+      throw StateError('Facebook connect URL was not returned.');
+    }
+    return url;
+  }
+
+  /// Per-creator Facebook Page stats refresh: the Worker fetches the
+  /// last 30 days of Page insights + latest-25-posts totals with the
+  /// creator's own Page token, and writes verified numbers onto the
+  /// creator document. Returns the server's result map.
+  static Future<Map<String, dynamic>> refreshCreatorFacebookStats(
+          String creatorUid) =>
+      _callWorker('refreshCreatorFacebookStats', {'creatorUid': creatorUid});
+
   /// Returns {'url': <Facebook OAuth login URL>} for the Connect
   /// Instagram button. The server builds the URL from the owner-entered
   /// Meta App ID + callback URL in content/settings. No token is ever

@@ -54,6 +54,51 @@ int? parseViewsInput(String raw) {
 int sumDailyInsights(List<num?> daily) =>
     daily.fold(0, (sum, v) => sum + (v ?? 0).round());
 
+/// Growth over a daily series: last real value minus first real value.
+/// Null days are skipped; null when fewer than two real values exist.
+/// (Followers/subscribers growth: the daily totals Meta/YouTube report
+/// are snapshots, so end minus start is the honest growth.)
+int? seriesGrowth(List<num?> values) {
+  final real = values.whereType<num>().toList();
+  if (real.length < 2) return null;
+  return (real.last - real.first).round();
+}
+
+/// +1.2K / -300 / 0, for growth numbers next to a total.
+String formatSignedCompact(int v) {
+  if (v == 0) return '0';
+  return '${v > 0 ? '+' : '-'}${formatCompact(v.abs())}';
+}
+
+/// 90 -> 1h 30m, 45 -> 45m. Watch time from YouTube Analytics.
+String formatWatchTime(int minutes) {
+  if (minutes < 60) return '${minutes}m';
+  return '${minutes ~/ 60}h ${minutes % 60}m';
+}
+
+const _shortMonths = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+/// '2026-12-11' -> '11 Dec'. Falls back to the raw string when it does
+/// not parse, never throws on a bad stored date.
+String formatDayLabel(String isoDate) {
+  final d = DateTime.tryParse(isoDate);
+  if (d == null) return isoDate;
+  return '${d.day} ${_shortMonths[d.month - 1]}';
+}
+
 /// Upcoming vs past for the creator dashboard. Past = done, or the slot
 /// day is before today. Everything else is upcoming. Sorted by slot day,
 /// soonest first for upcoming, newest first for past.

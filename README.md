@@ -372,14 +372,25 @@ their own profile from inside the public app.
   booking flow writes — upcoming and past, with the status and payment
   status of each. Tapping a booking opens its campaign detail. The
   dashboard also holds Edit profile, Connect Instagram, Refresh
-  Instagram stats, Connect YouTube, and the email-verification
-  resend / re-check actions.
+  Instagram stats, Connect Facebook Page, Refresh Facebook stats,
+  Connect YouTube, and the email-verification resend / re-check
+  actions. Below that, a "Growth, last 30 days" section shows each
+  platform's totals with 30-day growth and the last 7 days as daily
+  rows (followers/views per day for Meta, views + net subscribers per
+  day for YouTube).
 - **Public creator profile:** the profile screen shows verified
-  analytics live — followers and monthly views fetched from Meta,
-  YouTube subscribers and total views fetched from YouTube — each
-  with a green "Verified via Meta" / "Verified via YouTube" badge. A
-  typed number is shown only with an amber "Self-reported,
-  unverified" badge, never as verified.
+  analytics live, per platform, each with a green "Verified via Meta"
+  / "Verified via YouTube" badge — Instagram: followers + 30-day
+  growth, monthly views, reach, profile views, and likes / comments /
+  saves / shares / plays summed over the latest 25 posts; Facebook
+  Page: followers + growth, views, reach, profile views, and likes /
+  comments / shares / reactions over the latest 25 posts; YouTube:
+  subscribers + net growth, total views, 30-day views, watch time,
+  likes / comments / shares, and added to playlists. A typed number
+  is shown only with an amber "Self-reported, unverified" badge,
+  never as verified. Metrics a platform does not expose are named
+  on the profile, not faked: Facebook has no saves metric, YouTube
+  has no saves count (see the table below).
 - **How Instagram monthly views are fetched:** a typed handle alone
   cannot fetch anything. The creator taps Connect Instagram, logs in
   on Meta in the browser, and grants `instagram_basic` +
@@ -388,15 +399,61 @@ their own profile from inside the public app.
   account through their linked Facebook Page, and stores the
   long-lived token in `creatorInstagramTokens/<uid>` (rules deny ALL
   client access). Refresh calls
-  `/{ig-user-id}/insights?metric=reach,impressions&period=day` for
-  the last 30 days and stores the impressions sum as monthly views
-  (impressions are Meta's closest metric to "views") plus the reach
-  sum, with source `instagram_graph` and an update time.
-- **How YouTube stats are fetched:** Sign in with Google requests the
-  `youtube.readonly` scope; the app then calls YouTube Data API v3
+  `/{ig-user-id}/insights?metric=reach,impressions,profile_views,follower_count&period=day`
+  for the last 30 days and stores the impressions sum as monthly
+  views (impressions are Meta's closest metric to "views"), the reach
+  sum, the profile-views sum, and a daily series for growth (follower
+  growth = last day minus first day). It then lists the latest 25
+  media and sums each post's insights (`likes, comments, saved,
+  shares, video_views, plays`) — the Graph API has NO account-level
+  likes/comments/saves/shares, so per-media sums are the only honest
+  source. Insights data lags 24–48h behind live.
+- **How Facebook Page stats are fetched:** the creator taps Connect
+  Facebook Page, logs in on Meta, and grants `pages_show_list` +
+  `pages_read_engagement` + `read_insights`. The Worker callback
+  exchanges the code server-side, lists the creator's Pages, and
+  stores the first Page's access token in
+  `creatorFacebookTokens/<uid>` (rules deny ALL client access; a Page
+  token minted from a long-lived user token does not expire).
+  Refresh calls `/{page-id}/insights` with
+  `page_media_view, page_total_media_view_unique, page_follows,
+  page_views_total, page_post_engagements` (`period=day`, last 30
+  days) and `/{page-id}/posts` for the latest 25 posts, summing
+  likes/comments/reactions/shares from the post objects. Old metric
+  names are dead: `page_impressions` and `page_fans` were deprecated
+  in Nov 2025, reach metrics in Jun 2026 — the code uses the current
+  names. Insights exist only on Pages with 100+ likes, and need a
+  token from a person who can ANALYZE the Page.
+- **How YouTube stats are fetched:** Sign in with Google requests
+  the `youtube.readonly` scope plus `yt-analytics.readonly`
+  (reports.query needs both); the app then calls YouTube Data API v3
   `channels?part=snippet,statistics&mine=true` with the creator's own
   OAuth access token (no API key, no server) and stores subscriber
-  count + total views with source YouTube and an update time.
+  count + total views, then YouTube Analytics API v2
+  `reports?ids=channel==MINE&metrics=views,estimatedMinutesWatched,likes,comments,shares,subscribersGained,subscribersLost,videosAddedToPlaylists,averageViewDuration&dimensions=day`
+  for the last 30 days (ending yesterday — Analytics lags ~1–2 days)
+  and stores the totals + daily series. Each reports.query call costs
+  1 quota unit from the same free 10,000/day pool.
+
+### Verified metrics per platform — what is live, what is not
+
+| Requested metric | Instagram | Facebook Page | YouTube |
+| --- | --- | --- | --- |
+| Followers / subscribers | Live (profile + daily series) | Live (`page_follows` daily) | Live (channel + gained/lost) |
+| Follower / subscriber growth (30d) | Live (last − first day) | Live (last − first day) | Live (gained − lost) |
+| Views (30d) | Live (impressions sum) | Live (`page_media_view`) | Live (`views`) |
+| Reach (30d) | Live | Live (`page_total_media_view_unique`) | Not exposed (no reach metric) |
+| Likes | Live (latest 25 posts) | Live (latest 25 posts) | Live (30d) |
+| Comments | Live (latest 25 posts) | Live (latest 25 posts) | Live (30d) |
+| Shares / reshares | Live (latest 25 posts) | Live (latest 25 posts) | Live (30d) |
+| Saves | Live (latest 25 posts) | **Not exposed by Facebook** — no saves metric exists in the Graph API | **No saves count on YouTube** — `videosAddedToPlaylists` shown instead |
+| Reactions | Not a separate Instagram metric | Live (latest 25 posts) | Not a YouTube metric (likes only) |
+| Watch time | Not an Instagram metric | Not a Facebook metric | Live (`estimatedMinutesWatched`) |
+| Plays | Live (reels/video, latest 25 posts) | In views (`page_media_view`) | Same as views |
+
+All calls are free: Meta Graph API has no per-call charge, YouTube
+Data + Analytics APIs share the free 10,000 units/day quota. The
+gates are permissions and App Review, not money.
 
 ### Phone OTP — read this before promising it to creators
 
@@ -427,25 +484,30 @@ for the exact browser-task brief):
    redeploy the Worker (the per-creator endpoints are new code).
    Permissions the app requests: `instagram_basic`,
    `instagram_manage_insights`, `pages_show_list`, plus
-   `public_profile` and `email` for Facebook login.
+   `pages_read_engagement` and `read_insights` for the Facebook Page
+   connect, plus `public_profile` and `email` for Facebook login.
 2. **App Review gate (the real cost — time, not money):** Meta Graph
    API calls are free, no per-call charge. But Standard Access covers
    only accounts owned by people with a role on the app. Serving
    creators the app does not own needs Advanced Access: App Review
-   for `instagram_basic` and `instagram_manage_insights` (screencast
-   per permission) plus business verification of Codeair. Until that
-   passes, only testers added on the Meta app can connect Instagram.
+   for `instagram_basic`, `instagram_manage_insights` and
+   `read_insights` (screencast per permission) plus business
+   verification of Codeair. Until that passes, only testers added on
+   the Meta app can connect Instagram or a Facebook Page.
    The app shows this honestly on the dashboard.
 3. **Google OAuth client** (console.cloud.google.com, signed in as
    sunmughan@gmail.com, project `kya-bro-booking`): enable YouTube
-   Data API v3, create an OAuth client (Web application), and copy
-   its client ID into `content/settings` → `googleWebClientId`.
+   Data API v3 AND YouTube Analytics API, create an OAuth client
+   (Web application), and copy its client ID into
+   `content/settings` → `googleWebClientId`. The app requests the
+   `youtube.readonly` + `yt-analytics.readonly` scopes.
    Default quota is 10,000 units/day per project, free, resetting at
-   midnight Pacific Time; `channels.list` costs 1 unit. The Android
-   OAuth client also needs the app's SHA-1 fingerprint (the CI debug
-   key changes per build — register each build's fingerprint, as with
-   the Firebase fingerprints). Facebook login also needs the key hash
-   registered in the Meta app (App Settings → Basic → Android).
+   midnight Pacific Time; `channels.list` costs 1 unit, each Analytics
+   `reports.query` costs 1 unit. The Android OAuth client also needs
+   the app's SHA-1 fingerprint (the CI debug key changes per build —
+   register each build's fingerprint, as with the Firebase
+   fingerprints). Facebook login also needs the key hash registered
+   in the Meta app (App Settings → Basic → Android).
 4. **Deploy:** redeploy the Worker (`wrangler deploy` from `worker/`,
    or via the Cloudflare connector) and publish the updated
    `firestore.rules` (`firebase deploy --only firestore:rules`).

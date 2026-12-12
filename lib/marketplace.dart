@@ -598,59 +598,253 @@ class _VerifiedAnalytics extends StatelessWidget {
         ]),
       );
 
+  Widget _subhead(String label) => Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 2),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(label,
+              style:
+                  const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+        ),
+      );
+
+  /// Small grey note for a metric the platform does not expose, so a
+  /// missing number is explained instead of silently dropped.
+  Widget _note(String text) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(text,
+              style: const TextStyle(
+                  color: MarketplaceTheme.muted, fontSize: 12)),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final cr = creator;
     final rows = <Widget>[];
-    if (cr.verifiedMonthViews != null) {
-      rows.add(_row(
-        'Monthly views, last 30 days (impressions via Meta)',
-        formatCompact(cr.verifiedMonthViews!),
-        _badge('Verified via Meta', true),
-      ));
-    } else if (cr.selfReportedMonthViews != null) {
-      rows.add(_row(
-        'Monthly views (what the creator entered)',
-        formatCompact(cr.selfReportedMonthViews!),
-        _badge('Self-reported, unverified', false),
-      ));
-    }
-    if (cr.verifiedFollowers != null) {
-      rows.add(_row(
-        'Followers',
-        formatCompact(cr.verifiedFollowers!),
-        _badge('Verified via Meta', true),
-      ));
-    }
-    if (cr.verifiedMonthImpressions != null) {
-      rows.add(_row(
-        'Impressions, last 30 days',
-        formatCompact(cr.verifiedMonthImpressions!),
-        _badge('Verified via Meta', true),
-      ));
-    }
-    if (cr.youtubeChannelId != null) {
-      if (cr.youtubeSubscribers != null) {
+    // Instagram: verified account numbers + engagement summed over the
+    // latest 25 posts (the Graph API has no account-level engagement).
+    final hasInstagram = cr.verifiedMonthViews != null ||
+        cr.verifiedFollowers != null ||
+        cr.selfReportedMonthViews != null;
+    if (hasInstagram) {
+      rows.add(_subhead('Instagram'));
+      if (cr.verifiedMonthViews != null) {
         rows.add(_row(
-          'YouTube subscribers${cr.youtubeChannelTitle == null ? '' : ' · ${cr.youtubeChannelTitle}'}',
+          'Monthly views, last 30 days (impressions via Meta)',
+          formatCompact(cr.verifiedMonthViews!),
+          _badge('Verified via Meta', true),
+        ));
+      } else if (cr.selfReportedMonthViews != null) {
+        rows.add(_row(
+          'Monthly views (what the creator entered)',
+          formatCompact(cr.selfReportedMonthViews!),
+          _badge('Self-reported, unverified', false),
+        ));
+      }
+      if (cr.verifiedFollowers != null) {
+        rows.add(_row(
+          'Followers${cr.instagramFollowersGrowth30d == null ? '' : ' (${formatSignedCompact(cr.instagramFollowersGrowth30d!)} in 30 days)'}',
+          formatCompact(cr.verifiedFollowers!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.instagramReach30d != null) {
+        rows.add(_row(
+          'Reach, last 30 days',
+          formatCompact(cr.instagramReach30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.instagramProfileViews30d != null) {
+        rows.add(_row(
+          'Profile views, last 30 days',
+          formatCompact(cr.instagramProfileViews30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.instagramLikes30d != null) {
+        rows.add(_row(
+          'Likes, latest 25 posts',
+          formatCompact(cr.instagramLikes30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.instagramComments30d != null) {
+        rows.add(_row(
+          'Comments, latest 25 posts',
+          formatCompact(cr.instagramComments30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.instagramSaves30d != null) {
+        rows.add(_row(
+          'Saves, latest 25 posts',
+          formatCompact(cr.instagramSaves30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.instagramShares30d != null) {
+        rows.add(_row(
+          'Shares, latest 25 posts',
+          formatCompact(cr.instagramShares30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.instagramPlays30d != null) {
+        rows.add(_row(
+          'Reel / video plays, latest 25 posts',
+          formatCompact(cr.instagramPlays30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+    }
+    // Facebook Page: insights + post sums. No saves anywhere in the
+    // Facebook API — said plainly instead of faked.
+    final hasFacebook = cr.facebookConnected ||
+        cr.facebookFollowers != null ||
+        cr.facebookViews30d != null;
+    if (hasFacebook) {
+      rows.add(_subhead(
+        'Facebook Page${cr.facebookPageName == null ? '' : ' · ${cr.facebookPageName}'}',
+      ));
+      if (cr.facebookFollowers != null) {
+        rows.add(_row(
+          'Followers${cr.facebookFollowersGrowth30d == null ? '' : ' (${formatSignedCompact(cr.facebookFollowersGrowth30d!)} in 30 days)'}',
+          formatCompact(cr.facebookFollowers!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.facebookViews30d != null) {
+        rows.add(_row(
+          'Views, last 30 days',
+          formatCompact(cr.facebookViews30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.facebookReach30d != null) {
+        rows.add(_row(
+          'Reach, last 30 days',
+          formatCompact(cr.facebookReach30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.facebookProfileViews30d != null) {
+        rows.add(_row(
+          'Profile views, last 30 days',
+          formatCompact(cr.facebookProfileViews30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.facebookLikes30d != null) {
+        rows.add(_row(
+          'Likes, latest 25 posts',
+          formatCompact(cr.facebookLikes30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.facebookComments30d != null) {
+        rows.add(_row(
+          'Comments, latest 25 posts',
+          formatCompact(cr.facebookComments30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.facebookShares30d != null) {
+        rows.add(_row(
+          'Shares, latest 25 posts',
+          formatCompact(cr.facebookShares30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      if (cr.facebookReactions30d != null) {
+        rows.add(_row(
+          'Reactions, latest 25 posts',
+          formatCompact(cr.facebookReactions30d!),
+          _badge('Verified via Meta', true),
+        ));
+      }
+      rows.add(_note('Saves: Facebook does not expose saves via its API.'));
+    }
+    // YouTube: channel stats + 30-day Analytics. No saves count on
+    // YouTube — added-to-playlists is the closest metric.
+    if (cr.youtubeChannelId != null) {
+      rows.add(_subhead(
+        'YouTube${cr.youtubeChannelTitle == null ? '' : ' · ${cr.youtubeChannelTitle}'}',
+      ));
+      if (cr.youtubeSubscribers != null) {
+        final net =
+            cr.youtubeSubscribersGained30d != null && cr.youtubeSubscribersLost30d != null
+                ? cr.youtubeSubscribersGained30d! -
+                    cr.youtubeSubscribersLost30d!
+                : null;
+        rows.add(_row(
+          'Subscribers${net == null ? '' : ' (${formatSignedCompact(net)} in 30 days)'}',
           formatCompact(cr.youtubeSubscribers!),
           _badge('Verified via YouTube', true),
         ));
       }
       if (cr.youtubeTotalViews != null) {
         rows.add(_row(
-          'YouTube total views',
+          'Total views',
           formatCompact(cr.youtubeTotalViews!),
           _badge('Verified via YouTube', true),
         ));
       }
+      if (cr.youtubeViews30d != null) {
+        rows.add(_row(
+          'Views, last 30 days',
+          formatCompact(cr.youtubeViews30d!),
+          _badge('Verified via YouTube', true),
+        ));
+      }
+      if (cr.youtubeWatchMinutes30d != null) {
+        rows.add(_row(
+          'Watch time, last 30 days',
+          formatWatchTime(cr.youtubeWatchMinutes30d!),
+          _badge('Verified via YouTube', true),
+        ));
+      }
+      if (cr.youtubeLikes30d != null) {
+        rows.add(_row(
+          'Likes, last 30 days',
+          formatCompact(cr.youtubeLikes30d!),
+          _badge('Verified via YouTube', true),
+        ));
+      }
+      if (cr.youtubeComments30d != null) {
+        rows.add(_row(
+          'Comments, last 30 days',
+          formatCompact(cr.youtubeComments30d!),
+          _badge('Verified via YouTube', true),
+        ));
+      }
+      if (cr.youtubeShares30d != null) {
+        rows.add(_row(
+          'Shares, last 30 days',
+          formatCompact(cr.youtubeShares30d!),
+          _badge('Verified via YouTube', true),
+        ));
+      }
+      if (cr.youtubeAddedToPlaylists30d != null) {
+        rows.add(_row(
+          'Added to playlists, last 30 days',
+          formatCompact(cr.youtubeAddedToPlaylists30d!),
+          _badge('Verified via YouTube', true),
+        ));
+      }
+      rows.add(_note(
+        'Saves: YouTube does not expose a saves count. Added to playlists is the closest metric.',
+      ));
     }
     if (rows.isEmpty) {
       return const Card(
         child: ListTile(
           title: Text('No verified numbers yet'),
           subtitle: Text(
-            'The creator has not connected Instagram or YouTube. Numbers they type are shown as self-reported, never as verified.',
+            'The creator has not connected Instagram, Facebook, or YouTube. Numbers they type are shown as self-reported, never as verified.',
           ),
         ),
       );

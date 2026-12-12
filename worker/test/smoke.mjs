@@ -59,11 +59,19 @@ function fsDoc(collection, docId, fields) {
 }
 
 function decodeFields(fields) {
+  const decode = (v) => {
+    if (v == null || typeof v !== 'object') return v;
+    if ('stringValue' in v) return v.stringValue;
+    if ('integerValue' in v) return Number(v.integerValue);
+    if ('doubleValue' in v) return v.doubleValue;
+    if ('booleanValue' in v) return v.booleanValue;
+    if ('nullValue' in v) return null;
+    if ('arrayValue' in v) return (v.arrayValue.values || []).map(decode);
+    if ('mapValue' in v) return decodeFields(v.mapValue.fields || {});
+    return null;
+  };
   return Object.fromEntries(
-    Object.entries(fields || {}).map(([k, v]) => [
-      k,
-      v.stringValue ?? (v.integerValue !== undefined ? Number(v.integerValue) : v.doubleValue ?? v.booleanValue ?? null),
-    ]),
+    Object.entries(fields || {}).map(([k, v]) => [k, decode(v)]),
   );
 }
 
@@ -110,6 +118,20 @@ globalThis.fetch = async (url, opts = {}) => {
           createdAt: new Date().toISOString(),
         }));
       }
+      if (docPath === 'creatorFacebookTokens/uid-1') {
+        return json(200, fsDoc('creatorFacebookTokens', 'uid-1', {
+          token: 'fb-page-tok',
+          pageId: 'page1',
+          pageName: 'P',
+          expiresAt: null,
+        }));
+      }
+      if (docPath === 'facebookPendingStates/state-fb') {
+        return json(200, fsDoc('facebookPendingStates', 'state-fb', {
+          creatorUid: 'creator-1',
+          createdAt: new Date().toISOString(),
+        }));
+      }
       return json(404, {error: {code: 404, message: 'Not found'}});
     }
     if (method === 'DELETE') {
@@ -137,12 +159,59 @@ globalThis.fetch = async (url, opts = {}) => {
       return json(200, {access_token: 'long-lived', token_type: 'bearer', expires_in: 5184000});
     }
     if (u.pathname.endsWith('/me/accounts')) {
-      return json(200, {data: [{id: 'page1', name: 'P', instagram_business_account: {id: 'ig1', username: '_kya_bro_'}}]});
+      return json(200, {data: [{id: 'page1', name: 'P', access_token: 'page-token', instagram_business_account: {id: 'ig1', username: '_kya_bro_'}}]});
     }
     if (u.pathname.endsWith('/ig1/insights')) {
       return json(200, {data: [
         {name: 'reach', period: 'day', values: [{value: 100, end_time: '2026-12-11T00:00:00+0000'}, {value: 200, end_time: '2026-12-12T00:00:00+0000'}]},
         {name: 'impressions', period: 'day', values: [{value: 1000, end_time: '2026-12-11T00:00:00+0000'}, {value: 2000, end_time: '2026-12-12T00:00:00+0000'}]},
+        {name: 'profile_views', period: 'day', values: [{value: 50, end_time: '2026-12-11T00:00:00+0000'}, {value: 100, end_time: '2026-12-12T00:00:00+0000'}]},
+        {name: 'follower_count', period: 'day', values: [{value: 5000, end_time: '2026-12-11T00:00:00+0000'}, {value: 5300, end_time: '2026-12-12T00:00:00+0000'}]},
+      ]});
+    }
+    if (u.pathname.endsWith('/ig1/media')) {
+      return json(200, {data: [
+        {id: 'm1', media_type: 'REEL', timestamp: '2026-12-11T00:00:00+0000', like_count: 10, comments_count: 2},
+        {id: 'm2', media_type: 'IMAGE', timestamp: '2026-12-10T00:00:00+0000', like_count: 5, comments_count: 1},
+      ]});
+    }
+    if (u.pathname.endsWith('/m1/insights')) {
+      return json(200, {data: [
+        {name: 'impressions', values: [{value: 500}]},
+        {name: 'reach', values: [{value: 400}]},
+        {name: 'likes', values: [{value: 10}]},
+        {name: 'comments', values: [{value: 2}]},
+        {name: 'saved', values: [{value: 3}]},
+        {name: 'shares', values: [{value: 4}]},
+        {name: 'video_views', values: [{value: 600}]},
+        {name: 'plays', values: [{value: 700}]},
+        {name: 'total_interactions', values: [{value: 19}]},
+      ]});
+    }
+    if (u.pathname.endsWith('/m2/insights')) {
+      return json(200, {data: [
+        {name: 'impressions', values: [{value: 300}]},
+        {name: 'reach', values: [{value: 200}]},
+        {name: 'likes', values: [{value: 5}]},
+        {name: 'comments', values: [{value: 1}]},
+        {name: 'saved', values: [{value: 2}]},
+        {name: 'shares', values: [{value: 1}]},
+        {name: 'total_interactions', values: [{value: 9}]},
+      ]});
+    }
+    if (u.pathname.endsWith('/page1/insights')) {
+      return json(200, {data: [
+        {name: 'page_media_view', period: 'day', values: [{value: 1000, end_time: '2026-12-11T00:00:00+0000'}, {value: 2000, end_time: '2026-12-12T00:00:00+0000'}]},
+        {name: 'page_total_media_view_unique', period: 'day', values: [{value: 400, end_time: '2026-12-11T00:00:00+0000'}, {value: 600, end_time: '2026-12-12T00:00:00+0000'}]},
+        {name: 'page_follows', period: 'day', values: [{value: 800, end_time: '2026-12-11T00:00:00+0000'}, {value: 850, end_time: '2026-12-12T00:00:00+0000'}]},
+        {name: 'page_views_total', period: 'day', values: [{value: 30, end_time: '2026-12-11T00:00:00+0000'}, {value: 70, end_time: '2026-12-12T00:00:00+0000'}]},
+        {name: 'page_post_engagements', period: 'day', values: [{value: 10, end_time: '2026-12-11T00:00:00+0000'}, {value: 20, end_time: '2026-12-12T00:00:00+0000'}]},
+      ]});
+    }
+    if (u.pathname.endsWith('/page1/posts')) {
+      return json(200, {data: [
+        {id: 'page1_post1', created_time: '2026-12-11T00:00:00+0000', shares: {count: 3}, likes: {summary: {total_count: 20}}, comments: {summary: {total_count: 5}}, reactions: {summary: {total_count: 25}}},
+        {id: 'page1_post2', created_time: '2026-12-10T00:00:00+0000', shares: {count: 2}, likes: {summary: {total_count: 10}}, comments: {summary: {total_count: 3}}, reactions: {summary: {total_count: 12}}},
       ]});
     }
     if (u.pathname.endsWith('/ig1')) {
@@ -288,13 +357,38 @@ r = await call('/refreshCreatorInstagramStats', {method: 'POST', token: makeIdTo
 check('creator refresh with no token -> needs_token', r.status === 200 && r.json.result.status === 'needs_token');
 r = await call('/refreshCreatorInstagramStats', {method: 'POST', token: goodToken, body: {data: {creatorUid: 'uid-1'}}});
 check('creator refresh -> ok monthlyViews 3000 reach 300', r.status === 200 && r.json.result.status === 'ok' && r.json.result.monthlyViews === 3000 && r.json.result.monthlyReach === 300 && r.json.result.followersCount === 5000);
-check('creator doc patched with verified numbers', patches['creators/uid-1'] && patches['creators/uid-1'].verifiedMonthViews === 3000 && patches['creators/uid-1'].verifiedFollowers === 5000 && patches['creators/uid-1'].verifiedMonthViewsSource === 'instagram_graph');
+check('creator refresh -> full metrics: growth 300, profile views 150, media sums', r.status === 200 && r.json.result.followersGrowth30d === 300 && r.json.result.profileViews30d === 150 && r.json.result.likes30d === 15 && r.json.result.comments30d === 3 && r.json.result.saves30d === 5 && r.json.result.shares30d === 5 && r.json.result.plays30d === 1300 && r.json.result.mediaCount30d === 2);
+check('creator doc patched with verified numbers', patches['creators/uid-1'] && patches['creators/uid-1'].verifiedMonthViews === 3000 && patches['creators/uid-1'].verifiedFollowers === 5000 && patches['creators/uid-1'].verifiedMonthViewsSource === 'instagram_graph' && patches['creators/uid-1'].instagramFollowersGrowth30d === 300 && patches['creators/uid-1'].instagramLikes30d === 15 && patches['creators/uid-1'].instagramPlays30d === 1300);
+check('creator doc daily series has 2 days, followers 5000 -> 5300', Array.isArray(patches['creators/uid-1'].instagramDaily) && patches['creators/uid-1'].instagramDaily.length === 2 && patches['creators/uid-1'].instagramDaily[0].followers === 5000 && patches['creators/uid-1'].instagramDaily[1].followers === 5300 && patches['creators/uid-1'].instagramDaily[1].views === 2000);
 
 // per-creator callback: pending state -> token stored per creator + creator doc patched
 r = await call('/instagramOAuthCallback?code=code123&state=state-creator');
 check('creator callback -> Instagram connected page', r.status === 200 && r.text.includes('Instagram connected') && r.text.includes('@_kya_bro_'));
 check('creator token stored per creator', patches['creatorInstagramTokens/creator-1'] && patches['creatorInstagramTokens/creator-1'].token === 'long-lived' && patches['creatorInstagramTokens/creator-1'].igUserId === 'ig1');
 check('creator doc marked connected', patches['creators/creator-1'] && patches['creators/creator-1'].instagramConnected === true && patches['creators/creator-1'].instagramUsername === '_kya_bro_');
+
+// per-creator Facebook Page connect URL: another creator -> 403, own uid -> 200
+r = await call('/facebookConnectUrl', {method: 'POST', token: goodToken, body: {data: {creatorUid: 'someone-else'}}});
+check('fb connect url for another creator -> 403', r.status === 403);
+r = await call('/facebookConnectUrl', {method: 'POST', token: goodToken, body: {data: {creatorUid: 'uid-1'}}});
+check('fb connect url for own uid -> 200 facebook oauth url with read_insights scope', r.status === 200 && typeof r.json.result.url === 'string' && r.json.result.url.includes('facebook.com/v21.0/dialog/oauth') && r.json.result.url.includes('read_insights'));
+const fbPendingKey = Object.keys(patches).find((k) => k.startsWith('facebookPendingStates/'));
+check('fb connect url stored pending state for uid-1', fbPendingKey !== undefined && patches[fbPendingKey].creatorUid === 'uid-1');
+
+// per-creator Facebook refresh: another creator -> 403, no token -> needs_token, happy path -> verified numbers
+r = await call('/refreshCreatorFacebookStats', {method: 'POST', token: goodToken, body: {data: {creatorUid: 'someone-else'}}});
+check('fb refresh for another creator -> 403', r.status === 403);
+r = await call('/refreshCreatorFacebookStats', {method: 'POST', token: makeIdToken({sub: 'no-token-uid'}), body: {data: {creatorUid: 'no-token-uid'}}});
+check('fb refresh with no token -> needs_token', r.status === 200 && r.json.result.status === 'needs_token');
+r = await call('/refreshCreatorFacebookStats', {method: 'POST', token: goodToken, body: {data: {creatorUid: 'uid-1'}}});
+check('fb refresh -> ok views 3000 reach 1000 followers 850 growth 50', r.status === 200 && r.json.result.status === 'ok' && r.json.result.views30d === 3000 && r.json.result.reach30d === 1000 && r.json.result.followers === 850 && r.json.result.followersGrowth30d === 50 && r.json.result.likes30d === 30 && r.json.result.comments30d === 8 && r.json.result.shares30d === 5 && r.json.result.reactions30d === 37);
+check('creator doc patched with facebook numbers', patches['creators/uid-1'] && patches['creators/uid-1'].facebookViews30d === 3000 && patches['creators/uid-1'].facebookFollowers === 850 && patches['creators/uid-1'].facebookFollowersGrowth30d === 50 && patches['creators/uid-1'].facebookShares30d === 5 && Array.isArray(patches['creators/uid-1'].facebookDaily) && patches['creators/uid-1'].facebookDaily.length === 2 && patches['creators/uid-1'].facebookDaily[1].followers === 850);
+
+// per-creator Facebook callback: pending state -> Page token stored per creator + creator doc patched
+r = await call('/instagramOAuthCallback?code=code123&state=state-fb');
+check('fb callback -> Facebook Page connected page', r.status === 200 && r.text.includes('Facebook Page connected') && r.text.includes('P'));
+check('fb page token stored per creator', patches['creatorFacebookTokens/creator-1'] && patches['creatorFacebookTokens/creator-1'].token === 'page-token' && patches['creatorFacebookTokens/creator-1'].pageId === 'page1');
+check('creator doc marked facebook connected', patches['creators/creator-1'] && patches['creators/creator-1'].facebookConnected === true && patches['creators/creator-1'].facebookPageName === 'P');
 
 // unknown route -> 404
 r = await call('/nope', {method: 'GET', token: goodToken});

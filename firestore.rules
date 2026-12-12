@@ -83,6 +83,8 @@ service cloud.firestore {
     // only the token-free status + verified numbers.
     match /creatorInstagramTokens/{uid} { allow read: if false; allow write: if false; }
     match /instagramPendingStates/{state} { allow read: if false; allow write: if false; }
+    match /creatorFacebookTokens/{uid} { allow read: if false; allow write: if false; }
+    match /facebookPendingStates/{state} { allow read: if false; allow write: if false; }
     // Username claims (usernames/<lowercase-username> = {uid}).
     // Create is refused when the doc already exists, so a username can
     // never be claimed twice — the registration transaction relies on

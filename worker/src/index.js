@@ -9,6 +9,8 @@
 //   POST /refreshCreatorStats   {}                     -> {status, ...}
 //   POST /instagramConnectUrl   {creatorUid}           -> {result: {url}}
 //   POST /refreshCreatorInstagramStats {creatorUid}     -> {result: {status, ...}}
+//   POST /facebookConnectUrl    {creatorUid}           -> {result: {url}}
+//   POST /refreshCreatorFacebookStats {creatorUid}      -> {result: {status, ...}}
 //   GET  /instagramOAuthCallback?code=&state=          -> HTML result page
 //
 // Auth: every POST requires `Authorization: Bearer <Firebase ID token>`,
@@ -26,6 +28,8 @@ import {
   refreshCreatorStats,
   refreshCreatorInstagramStats,
   instagramConnectUrl,
+  facebookConnectUrl,
+  refreshCreatorFacebookStats,
   instagramOAuthCallback,
 } from './instagram.js';
 
@@ -49,6 +53,8 @@ export default {
         '/refreshCreatorStats': refreshCreatorStats,
         '/instagramConnectUrl': instagramConnectUrl,
         '/refreshCreatorInstagramStats': refreshCreatorInstagramStats,
+        '/facebookConnectUrl': facebookConnectUrl,
+        '/refreshCreatorFacebookStats': refreshCreatorFacebookStats,
       };
       const handler = request.method === 'POST' ? posts[path] : undefined;
       if (!handler) {

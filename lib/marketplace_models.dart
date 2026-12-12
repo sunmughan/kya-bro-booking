@@ -255,6 +255,39 @@ class Creator {
   // YouTube channel, fetched live after Sign in with Google.
   final String? youtubeChannelId, youtubeChannelTitle, youtubeUpdatedAt;
   final int? youtubeSubscribers, youtubeTotalViews;
+  // Full verified analytics, per platform (last 30 days unless noted).
+  // Instagram: account insights (reach/impressions/profile views/
+  // follower count, daily series) + media sums over the latest 25
+  // posts (likes/comments/saves/shares/plays — the Graph API has no
+  // account-level engagement metrics). instagramDaily rows:
+  // {date, followers, reach, views, profileViews}.
+  final int? instagramFollowersGrowth30d, instagramProfileViews30d;
+  final int? instagramReach30d;
+  final int? instagramLikes30d, instagramComments30d, instagramSaves30d;
+  final int? instagramShares30d, instagramPlays30d;
+  final List<Map<String, dynamic>> instagramDaily;
+  // Facebook Page: insights + post sums over the latest 25 posts.
+  // NO saves: Facebook exposes no saves metric anywhere.
+  // facebookDaily rows: {date, followers, views, reach, profileViews}.
+  final bool facebookConnected;
+  final String? facebookPageId, facebookPageName, facebookConnectedAt;
+  final String? facebookUpdatedAt;
+  final int? facebookFollowers, facebookFollowersGrowth30d;
+  final int? facebookViews30d, facebookReach30d, facebookProfileViews30d;
+  final int? facebookLikes30d, facebookComments30d, facebookShares30d;
+  final int? facebookReactions30d;
+  final List<Map<String, dynamic>> facebookDaily;
+  // YouTube Analytics (reports.query, last 30 days by day). NO saves:
+  // YouTube exposes no saves count; addedToPlaylists is the closest
+  // metric and is labelled as such. youtubeDaily rows: {date, views,
+  // watchMinutes, likes, comments, shares, subscribersGained,
+  // subscribersLost, addedToPlaylists}.
+  final int? youtubeWatchMinutes30d, youtubeLikes30d, youtubeComments30d;
+  final int? youtubeViews30d;
+  final int? youtubeShares30d, youtubeSubscribersGained30d;
+  final int? youtubeSubscribersLost30d, youtubeAddedToPlaylists30d;
+  final double? youtubeAverageViewSeconds30d;
+  final List<Map<String, dynamic>> youtubeDaily;
 
   const Creator({
     required this.id,
@@ -308,6 +341,40 @@ class Creator {
     this.youtubeUpdatedAt,
     this.youtubeSubscribers,
     this.youtubeTotalViews,
+    this.instagramFollowersGrowth30d,
+    this.instagramProfileViews30d,
+    this.instagramReach30d,
+    this.instagramLikes30d,
+    this.instagramComments30d,
+    this.instagramSaves30d,
+    this.instagramShares30d,
+    this.instagramPlays30d,
+    this.instagramDaily = const [],
+    this.facebookConnected = false,
+    this.facebookPageId,
+    this.facebookPageName,
+    this.facebookConnectedAt,
+    this.facebookUpdatedAt,
+    this.facebookFollowers,
+    this.facebookFollowersGrowth30d,
+    this.facebookViews30d,
+    this.facebookReach30d,
+    this.facebookProfileViews30d,
+    this.facebookLikes30d,
+    this.facebookComments30d,
+    this.facebookShares30d,
+    this.facebookReactions30d,
+    this.facebookDaily = const [],
+    this.youtubeWatchMinutes30d,
+    this.youtubeLikes30d,
+    this.youtubeComments30d,
+    this.youtubeViews30d,
+    this.youtubeShares30d,
+    this.youtubeSubscribersGained30d,
+    this.youtubeSubscribersLost30d,
+    this.youtubeAddedToPlaylists30d,
+    this.youtubeAverageViewSeconds30d,
+    this.youtubeDaily = const [],
   });
 
   factory Creator.fromMap(String id, Map<String, dynamic> m) => Creator(
@@ -366,7 +433,64 @@ class Creator {
         youtubeUpdatedAt: m['youtubeUpdatedAt'] as String?,
         youtubeSubscribers: (m['youtubeSubscribers'] as num?)?.toInt(),
         youtubeTotalViews: (m['youtubeTotalViews'] as num?)?.toInt(),
+        instagramFollowersGrowth30d:
+            (m['instagramFollowersGrowth30d'] as num?)?.toInt(),
+        instagramReach30d: (m['instagramReach30d'] as num?)?.toInt(),
+        instagramProfileViews30d:
+            (m['instagramProfileViews30d'] as num?)?.toInt(),
+        instagramLikes30d: (m['instagramLikes30d'] as num?)?.toInt(),
+        instagramComments30d:
+            (m['instagramComments30d'] as num?)?.toInt(),
+        instagramSaves30d: (m['instagramSaves30d'] as num?)?.toInt(),
+        instagramShares30d: (m['instagramShares30d'] as num?)?.toInt(),
+        instagramPlays30d: (m['instagramPlays30d'] as num?)?.toInt(),
+        instagramDaily: _dailyList(m['instagramDaily']),
+        facebookConnected: m['facebookConnected'] == true,
+        facebookPageId: m['facebookPageId'] as String?,
+        facebookPageName: m['facebookPageName'] as String?,
+        facebookConnectedAt: m['facebookConnectedAt'] as String?,
+        facebookUpdatedAt: m['facebookUpdatedAt'] as String?,
+        facebookFollowers: (m['facebookFollowers'] as num?)?.toInt(),
+        facebookFollowersGrowth30d:
+            (m['facebookFollowersGrowth30d'] as num?)?.toInt(),
+        facebookViews30d: (m['facebookViews30d'] as num?)?.toInt(),
+        facebookReach30d: (m['facebookReach30d'] as num?)?.toInt(),
+        facebookProfileViews30d:
+            (m['facebookProfileViews30d'] as num?)?.toInt(),
+        facebookLikes30d: (m['facebookLikes30d'] as num?)?.toInt(),
+        facebookComments30d:
+            (m['facebookComments30d'] as num?)?.toInt(),
+        facebookShares30d: (m['facebookShares30d'] as num?)?.toInt(),
+        facebookReactions30d:
+            (m['facebookReactions30d'] as num?)?.toInt(),
+        facebookDaily: _dailyList(m['facebookDaily']),
+        youtubeWatchMinutes30d:
+            (m['youtubeWatchMinutes30d'] as num?)?.toInt(),
+        youtubeViews30d: (m['youtubeViews30d'] as num?)?.toInt(),
+        youtubeLikes30d: (m['youtubeLikes30d'] as num?)?.toInt(),
+        youtubeComments30d: (m['youtubeComments30d'] as num?)?.toInt(),
+        youtubeShares30d: (m['youtubeShares30d'] as num?)?.toInt(),
+        youtubeSubscribersGained30d:
+            (m['youtubeSubscribersGained30d'] as num?)?.toInt(),
+        youtubeSubscribersLost30d:
+            (m['youtubeSubscribersLost30d'] as num?)?.toInt(),
+        youtubeAddedToPlaylists30d:
+            (m['youtubeAddedToPlaylists30d'] as num?)?.toInt(),
+        youtubeAverageViewSeconds30d:
+            (m['youtubeAverageViewSeconds30d'] as num?)?.toDouble(),
+        youtubeDaily: _dailyList(m['youtubeDaily']),
       );
+
+  /// Daily-series rows as stored by the Worker / YouTube refresh
+  /// (list of maps). Anything else reads as empty, never throws.
+  static List<Map<String, dynamic>> _dailyList(dynamic v) {
+    final list = v as List?;
+    if (list == null) return const [];
+    return list
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+  }
 
   bool get isEmpty => displayName.isEmpty && creatorName.isEmpty;
   bool get isFeatured =>

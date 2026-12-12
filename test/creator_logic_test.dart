@@ -79,6 +79,32 @@ void main() {
     });
   });
 
+  group('growth and formatting', () {
+    test('series growth is last minus first, nulls skipped', () {
+      expect(seriesGrowth([5000, null, 5200, 5300]), 300);
+      expect(seriesGrowth([5300, 5000]), -300);
+      expect(seriesGrowth([5000]), isNull);
+      expect(seriesGrowth([null, null]), isNull);
+      expect(seriesGrowth([]), isNull);
+    });
+    test('signed compact growth', () {
+      expect(formatSignedCompact(0), '0');
+      expect(formatSignedCompact(300), '+300');
+      expect(formatSignedCompact(2500), '+2.5K');
+      expect(formatSignedCompact(-300), '-300');
+    });
+    test('watch time formats hours and minutes', () {
+      expect(formatWatchTime(45), '45m');
+      expect(formatWatchTime(90), '1h 30m');
+      expect(formatWatchTime(0), '0m');
+    });
+    test('day labels are short dates, garbage passes through', () {
+      expect(formatDayLabel('2026-12-11'), '11 Dec');
+      expect(formatDayLabel('2026-01-05'), '5 Jan');
+      expect(formatDayLabel('not-a-date'), 'not-a-date');
+    });
+  });
+
   group('badges and formatting', () {
     test('verified beats self-reported, self-reported is labelled so', () {
       expect(viewsBadgeLabel(verified: 100, selfReported: 50),

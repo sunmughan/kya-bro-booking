@@ -23,6 +23,14 @@ import 'package:google_sign_in/google_sign_in.dart';
 const youtubeReadonlyScope =
     'https://www.googleapis.com/auth/youtube.readonly';
 
+/// YouTube Analytics API readonly scope: reports.query needs this scope
+/// IN ADDITION to youtube.readonly (Google's reports.query reference
+/// states both). Non-monetary metrics only — no revenue scope, we never
+/// ask for money data. Cost: 1 quota unit per query, same 10,000/day
+/// pool as the Data API, free.
+const youtubeAnalyticsScope =
+    'https://www.googleapis.com/auth/yt-analytics.readonly';
+
 class GoogleSignInResult {
   final User user;
   final String? accessToken;
@@ -150,7 +158,12 @@ class AuthService {
     String? serverClientId,
   }) async {
     final google = GoogleSignIn(
-      scopes: const ['email', 'profile', youtubeReadonlyScope],
+      scopes: const [
+        'email',
+        'profile',
+        youtubeReadonlyScope,
+        youtubeAnalyticsScope,
+      ],
       serverClientId: serverClientId,
     );
     final account = await google.signIn();
