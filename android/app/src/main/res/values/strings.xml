@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Facebook Login (flutter_facebook_auth). Placeholder "0": the real
-         Meta App ID is entered once by the owner in content/settings
-         (metaAppId) and the manifest value is replaced with it when the
-         Meta app exists. The app refuses Facebook login until then, so
-         this placeholder is never used for a real login. -->
-    <string name="facebook_app_id">0</string>
-    <string name="fb_login_protocol_scheme">fb0</string>
+    <!-- Facebook Login (flutter_facebook_auth). Real Meta App ID for the
+         "हमर Creators" Meta app (1892323839101000, created 12 Dec 2026).
+         The Facebook SDK reads this at startup: the old placeholder "0"
+         made SDK init fail, which swallowed the plugin registration and
+         surfaced on the phone as MissingPluginException for method login
+         on channel app.meedu/flutter_facebook_auth. Never put the
+         placeholder back. -->
+    <string name="facebook_app_id">1892323839101000</string>
+    <string name="fb_login_protocol_scheme">fb1892323839101000</string>
 </resources>

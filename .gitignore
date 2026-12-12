@@ -50,3 +50,9 @@ ci-artifacts/
 # Node (Cloud Functions)
 node_modules/
 functions/node_modules/
+
+# Release signing (13 Dec 2026): the keystore and its passwords must never
+# be committed. The keystore lives in GitHub secrets (ANDROID_KEYSTORE_BASE64).
+android/key.properties
+android/app/keystore.jks
+*.jks

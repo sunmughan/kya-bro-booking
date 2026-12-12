@@ -477,7 +477,6 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
               keyboardType: TextInputType.phone,
               decoration: const InputDecoration(
                 labelText: 'Mobile number',
-                hintText: '+919876543210',
               ),
             ),
             const SizedBox(height: 24),
