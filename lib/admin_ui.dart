@@ -41,7 +41,7 @@ class _AdminHomeState extends State<AdminHome> {
   Widget build(BuildContext context) {
     if (!FirestoreService.available) {
       return Scaffold(
-        appBar: AppBar(title: const Text('हमर Creators Admin')),
+        appBar: AppBar(title: const Text('Admin')),
         body: const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('Firebase is not connected yet. Complete the Firebase console step in the README, then the admin app can manage content, plans, slots and bookings.'))),
       );
     }
@@ -60,7 +60,7 @@ class _AdminHomeState extends State<AdminHome> {
       (Icons.email, 'SMTP'),
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('हमर Creators Admin')),
+      appBar: AppBar(title: const Text('Admin')),
       drawer: NavigationDrawer(
         selectedIndex: _tab,
         onDestinationSelected: (i) {
@@ -70,7 +70,7 @@ class _AdminHomeState extends State<AdminHome> {
         children: [
           const Padding(
             padding: EdgeInsets.fromLTRB(28, 16, 16, 8),
-            child: Text('हमर Creators Admin',
+            child: Text('Admin',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           ),
           for (var i = 0; i < navItems.length; i++)

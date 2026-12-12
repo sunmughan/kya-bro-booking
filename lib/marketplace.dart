@@ -1368,6 +1368,10 @@ class MorePage extends StatelessWidget {
     required Widget page,
   }) {
     return Card(
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(12)),
+        side: BorderSide(color: MarketplaceTheme.border),
+      ),
       child: ListTile(
         leading: Icon(icon),
         title: Text(title),
@@ -1383,10 +1387,11 @@ class MorePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // One uniform 12px gap between cards (4px grid), footer anchored
-    // at the bottom of the screen so the page never reads as half
-    // empty. The column stretches to the full viewport height; on a
-    // short screen it scrolls instead of clipping.
+    // Clear visible 16px gaps between cards (4px grid) so each option
+    // reads as its own card, never stuck to its neighbour. Footer is
+    // anchored at the bottom of the screen so the page never reads as
+    // half empty. The column stretches to the full viewport height; on
+    // a short screen it scrolls instead of clipping.
     return LayoutBuilder(
       builder: (context, constraints) {
         return SingleChildScrollView(
@@ -1410,7 +1415,7 @@ class MorePage extends StatelessWidget {
                           'Register as a creator, sign in, see your bookings and manage your profile',
                       page: CreatorAccountPage(onOpen: onOpen),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
                     _option(
                       context: context,
                       icon: Icons.notifications_outlined,
@@ -1419,7 +1424,7 @@ class MorePage extends StatelessWidget {
                           'Booking updates, delay alerts, delivery notices',
                       page: NotificationsPage(onOpen: onOpen),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
                     _option(
                       context: context,
                       icon: Icons.leaderboard_outlined,

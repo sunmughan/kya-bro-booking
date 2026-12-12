@@ -264,9 +264,14 @@ class _HomeShellState extends State<HomeShell> {
           if (isAdmin) AdminHome(onViewAs: _viewAs),
         ];
         final tab = _tab >= pages.length ? 0 : _tab;
+        // No AppBar on any tab: every tab carries its own functional
+        // header ("Browse creators" + bell, "My campaigns", "Messages",
+        // "More"). No brand title bar anywhere in the shell.
         return Scaffold(
-          appBar: AppBar(title: const Text('हमर Creators')),
-          body: Column(children: [
+          body: SafeArea(
+            top: true,
+            bottom: false,
+            child: Column(children: [
             if (!FirestoreService.available)
               Container(
                 width: double.infinity,
@@ -284,7 +289,8 @@ class _HomeShellState extends State<HomeShell> {
                 child: Container(key: ValueKey(tab), child: pages[tab]),
               ),
             ),
-          ]),
+            ]),
+          ),
           bottomNavigationBar: BottomNavigationBar(
             currentIndex: tab,
             onTap: (i) => setState(() => _tab = i),
@@ -329,7 +335,6 @@ class _HomeShellState extends State<HomeShell> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('हमर Creators')),
       body: Column(children: [
         Container(
           width: double.infinity,
