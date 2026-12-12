@@ -27,9 +27,39 @@ import 'urgency.dart';
 
 final appNavigatorKey = GlobalKey<NavigatorState>();
 
+/// Stopwatch started at main() entry: the first-frame and backend-ready
+/// timings below print to logcat so a real cold start can be measured on
+/// a device (look for the STARTUP lines).
+final _startupStopwatch = Stopwatch()..start();
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+  // Booking navigation for the marketplace screens (no import cycle:
+  // marketplace.dart only holds the callback).
+  MarketplaceNavigation.openBooking =
+      (context, creatorId, creatorName, {String? service}) =>
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => BookingPage(
+                creatorId: creatorId,
+                creatorName: creatorName,
+                initialService: service,
+              ),
+            ),
+          );
+  // First frame first: runApp immediately so the splash paints without
+  // waiting on the network. Backend init runs behind the splash (see
+  // StartupGate); it used to block the first frame and left a black
+  // screen for seconds on slow mobile data.
+  runApp(const KyaBroApp());
+}
+
+/// Backend init that used to run before runApp: Firebase, anonymous
+/// sign-in (a Firebase ID token for the Worker), FCM registration.
+/// Same steps, same best-effort catches, only later: it now runs while
+/// the splash is on screen instead of before the first frame.
+Future<void> _initBackend() async {
   if (AppConfig.firebaseConfigured) {
     try {
       await Firebase.initializeApp(
@@ -55,20 +85,8 @@ Future<void> main() async {
       FirestoreService.available = false;
     }
   }
-  // Booking navigation for the marketplace screens (no import cycle:
-  // marketplace.dart only holds the callback).
-  MarketplaceNavigation.openBooking =
-      (context, creatorId, creatorName, {String? service}) =>
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => BookingPage(
-                creatorId: creatorId,
-                creatorName: creatorName,
-                initialService: service,
-              ),
-            ),
-          );
-  runApp(const KyaBroApp());
+  debugPrint(
+      'STARTUP backend ready after ${_startupStopwatch.elapsedMilliseconds}ms');
 }
 
 const _daySlots = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00'];
@@ -80,8 +98,50 @@ class KyaBroApp extends StatelessWidget {
         title: 'हमर Creators',
         theme: MarketplaceTheme.theme,
         navigatorKey: appNavigatorKey,
-        home: const BrandedSplash(child: HomeShell()),
+        home: const StartupGate(child: HomeShell()),
       );
+}
+
+/// Shows the branded splash until backend init finishes (and at least
+/// 1200ms, so the splash never flashes). HomeShell mounts only after
+/// init, exactly as before, so RoleService never touches Firebase
+/// before it exists. The first frame is the splash itself: no black
+/// screen while the network init runs.
+class StartupGate extends StatefulWidget {
+  final Widget child;
+  const StartupGate({super.key, required this.child});
+  @override
+  State<StartupGate> createState() => _StartupGateState();
+}
+
+class _StartupGateState extends State<StartupGate> {
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      debugPrint(
+          'STARTUP first frame after ${_startupStopwatch.elapsedMilliseconds}ms');
+    });
+    Future.wait([
+      _initBackend(),
+      Future<void>.delayed(const Duration(milliseconds: 1200)),
+    ]).then((_) {
+      if (mounted) setState(() => _ready = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_ready) {
+      return const Material(
+        color: MarketplaceTheme.bg,
+        child: SplashView(),
+      );
+    }
+    return widget.child;
+  }
 }
 
 class HomeShell extends StatefulWidget {
