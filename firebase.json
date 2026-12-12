@@ -1,1 +1,1 @@
-{"firestore":{"indexes":"firestore.indexes.json","rules":"firestore.rules"},"functions":{"runtime":"nodejs20","source":"functions"}}
+{"firestore":{"indexes":"firestore.indexes.json","rules":"firestore.rules"},"functions":{"runtime":"nodejs22","source":"functions"}}

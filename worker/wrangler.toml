@@ -1,0 +1,8 @@
+name = "kya-bro-backend"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# No secrets in this file. Secrets live ONLY as Worker secrets, set by the
+# owner with `wrangler secret put` (see README.md):
+#   FIREBASE_SERVICE_ACCOUNT, RAZORPAY_SECRET, META_APP_SECRET,
+#   INSTAGRAM_ACCESS_TOKEN (legacy fallback only, optional).

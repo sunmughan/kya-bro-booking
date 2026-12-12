@@ -1,0 +1,74 @@
+// Kya Bro backend on Cloudflare Workers (free tier, no billing).
+// Replaces 4 of the 2nd-gen Cloud Functions in functions/index.js, which
+// cannot deploy on the free Spark plan. The other 8 functions are being
+// rewritten to 1st-gen (v1) Cloud Functions by a separate agent.
+//
+// Endpoints (all JSON unless noted):
+//   POST /createRazorpayOrder   {bookingId}            -> {orderId, keyId, amount}
+//   POST /createFeaturedOrder   {creatorId, planId}    -> {orderId, keyId, amount}
+//   POST /refreshCreatorStats   {}                     -> {status, ...}
+//   GET  /instagramOAuthCallback?code=&state=          -> HTML result page
+//
+// Auth: every POST requires `Authorization: Bearer <Firebase ID token>`,
+// verified firsthand here (RS256 vs Google's JWKS). Missing/invalid/expired
+// token -> 401. The GET callback has no token; it validates the CSRF state
+// stored in Firestore, exactly like the old function.
+// Errors are JSON {error: {code, message}} with the same code strings and
+// messages the old callable functions used (invalid-argument 400,
+// not-found 404, failed-precondition 400, unauthenticated 401, internal 500).
+
+import {verifyIdToken} from './auth.js';
+import {createDb} from './firestore.js';
+import {createRazorpayOrder, createFeaturedOrder} from './razorpay.js';
+import {
+  refreshCreatorStats,
+  instagramOAuthCallback,
+} from './instagram.js';
+
+function err(status, code, message) {
+  return Response.json({error: {code, message}}, {status});
+}
+
+export default {
+  async fetch(request, env, _ctx) {
+    try {
+      const url = new URL(request.url);
+      const path = url.pathname.replace(/\/$/, '') || '/';
+
+      if (request.method === 'GET' && path === '/instagramOAuthCallback') {
+        return instagramOAuthCallback(env, createDb(env), url);
+      }
+
+      const posts = {
+        '/createRazorpayOrder': createRazorpayOrder,
+        '/createFeaturedOrder': createFeaturedOrder,
+        '/refreshCreatorStats': refreshCreatorStats,
+      };
+      const handler = request.method === 'POST' ? posts[path] : undefined;
+      if (!handler) {
+        return err(404, 'not-found', 'Not found.');
+      }
+
+      // Auth first: no Firestore or Razorpay call happens unauthenticated.
+      const auth = request.headers.get('Authorization') || '';
+      const match = /^Bearer (.+)$/.exec(auth);
+      let uid;
+      try {
+        ({sub: uid} = await verifyIdToken(match && match[1]));
+      } catch (_) {
+        return err(
+          401,
+          'unauthenticated',
+          'Missing or invalid Firebase ID token.',
+        );
+      }
+      void uid; // Verified; the handlers do not need the uid (same as before).
+
+      const body = await request.json().catch(() => ({}));
+      return handler(env, createDb(env), body);
+    } catch (e) {
+      console.error('worker error', e);
+      return err(500, 'internal', 'Internal error.');
+    }
+  },
+};

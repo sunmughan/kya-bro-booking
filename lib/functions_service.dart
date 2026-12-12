@@ -1,10 +1,22 @@
-import 'package:cloud_functions/cloud_functions.dart';
+import 'dart:convert';
 
-/// Typed wrappers around the Cloud Functions in functions/index.js.
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:http/http.dart' as http;
+
+/// Typed wrappers around the backend, split across two free-tier homes:
+/// - Google-only calls stay as 1st-gen Cloud Functions on the free Spark
+///   plan (no Blaze plan, ever).
+/// - Non-Google calls run on a Cloudflare Worker (free tier) and carry the
+///   app's anonymous Firebase ID token as a Bearer token.
 /// Every call throws a human-readable message when the backend is not
 /// deployed yet, so the UI can say so honestly instead of faking a result.
-/// No secrets pass through here: the functions read their own secrets.
+/// No secrets pass through here: the backends read their own secrets.
 class FunctionsService {
+  // Set this to the real deployed Worker URL after deploy.
+  static const _workerHost =
+      'https://kya-bro-backend.<subdomain>.workers.dev';
+
   static FirebaseFunctions get _fn => FirebaseFunctions.instance;
 
   static Future<Map<String, dynamic>> _call(
@@ -36,12 +48,76 @@ class FunctionsService {
     }
   }
 
+  /// POSTs {data: {...}} to the Worker at `$_workerHost/<name>` with the
+  /// anonymous Firebase ID token, and returns the {result} map. The
+  /// Worker replies {result: ...} on success or {error: {code, message}}
+  /// on failure; errors map to the same messages as [_readable].
+  static Future<Map<String, dynamic>> _callWorker(
+      String name, Map<String, dynamic> data) async {
+    try {
+      var user = FirebaseAuth.instance.currentUser;
+      String? token;
+      try {
+        user ??= (await FirebaseAuth.instance.signInAnonymously()).user;
+        token = await user?.getIdToken();
+      } catch (_) {
+        token = null; // no token: the Worker answers 401, mapped below.
+      }
+      final res = await http.post(
+        Uri.parse('$_workerHost/$name'),
+        headers: {
+          'Content-Type': 'application/json',
+          if (token != null) 'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({'data': data}),
+      );
+      final body = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body);
+      if (res.statusCode == 200) {
+        final result = body is Map ? body['result'] : null;
+        if (result is Map) return Map<String, dynamic>.from(result);
+        return {};
+      }
+      throw Exception(_readableWorker(res.statusCode, body));
+    } on Exception catch (e) {
+      // _readableWorker messages pass through unchanged; anything else
+      // (no network, bad placeholder host) is a reachability failure.
+      if (e.toString().startsWith('Exception: Backend')) rethrow;
+      throw Exception('Backend not reachable ($name): $e');
+    }
+  }
+
+  static String _readableWorker(int status, dynamic body) {
+    String? code;
+    String? serverMessage;
+    if (body is Map) {
+      final err = body['error'];
+      if (err is Map) {
+        code = err['code'] as String?;
+        serverMessage = err['message'] as String?;
+      } else if (err is String) {
+        serverMessage = err;
+      }
+    }
+    if (code == 'failed-precondition' || status == 412) {
+      return serverMessage ??
+          'Backend is not configured yet (missing secret or setting).';
+    }
+    switch (status) {
+      case 404:
+        return 'Backend function not deployed yet. Deploy the Cloudflare Worker (see README), then try again.';
+      case 401:
+        return 'Backend rejected the call. Check the Worker deployment.';
+      default:
+        return serverMessage ?? 'Backend error (HTTP $status).';
+    }
+  }
+
   /// Asks the server to create a Razorpay order for this booking. The
   /// server checks the amount against the booking's stored total.
   static Future<Map<String, dynamic>> createRazorpayOrder({
     required String bookingId,
   }) =>
-      _call('createRazorpayOrder', {'bookingId': bookingId});
+      _callWorker('createRazorpayOrder', {'bookingId': bookingId});
 
   /// Asks the server to verify the Razorpay signature. Returns
   /// {'verified': true} only when the server confirmed it.
@@ -64,7 +140,7 @@ class FunctionsService {
     required String creatorId,
     required String planId,
   }) =>
-      _call('createFeaturedOrder', {'creatorId': creatorId, 'planId': planId});
+      _callWorker('createFeaturedOrder', {'creatorId': creatorId, 'planId': planId});
 
   /// Asks the server to verify a Featured payment signature. Only a
   /// verified payment activates Featured on the creator document.
@@ -102,13 +178,17 @@ class FunctionsService {
   /// INSTAGRAM_ACCESS_TOKEN secret; otherwise returns
   /// {'status': 'needs_token'} and writes nothing. Never invents numbers.
   static Future<Map<String, dynamic>> refreshCreatorStats() =>
-      _call('refreshCreatorStats', {});
+      _callWorker('refreshCreatorStats', {});
 
   /// Returns {'url': <Facebook OAuth login URL>} for the Connect
   /// Instagram button. The server builds the URL from the owner-entered
   /// Meta App ID + callback URL in content/settings. No token is ever
   /// returned to the app: the browser login hands the auth code straight
   /// to the server callback, which exchanges it server-side.
+  /// After the Worker is deployed, the owner must update the
+  /// instagramCallbackUrl in content/settings to
+  /// `https://<worker-host>/instagramOAuthCallback` (same host as
+  /// _workerHost above), or the login hands the code to a dead URL.
   static Future<Map<String, dynamic>> getInstagramConnectUrl() =>
       _call('getInstagramConnectUrl', {});
 

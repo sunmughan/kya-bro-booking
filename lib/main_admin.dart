@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -36,6 +37,11 @@ Future<void> main() async {
         ),
       );
       FirestoreService.available = true;
+      // Anonymous sign-in is best-effort: it gives the app a Firebase ID
+      // token to present to the Cloudflare Worker (see functions_service).
+      try {
+        await FirebaseAuth.instance.signInAnonymously();
+      } catch (_) {}
       try {
         await NotificationService.init(role: 'creator');
       } catch (_) {}
