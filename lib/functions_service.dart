@@ -13,9 +13,9 @@ import 'package:http/http.dart' as http;
 /// deployed yet, so the UI can say so honestly instead of faking a result.
 /// No secrets pass through here: the backends read their own secrets.
 class FunctionsService {
-  // Set this to the real deployed Worker URL after deploy.
+  // Deployed Cloudflare Worker (free tier), live at this URL.
   static const _workerHost =
-      'https://kya-bro-backend.<subdomain>.workers.dev';
+      'https://kya-bro-backend.kya-bro.workers.dev';
 
   static FirebaseFunctions get _fn => FirebaseFunctions.instance;
 
