@@ -92,7 +92,9 @@ export async function createRazorpayOrder(env, db, body) {
     razorpayOrderId: created.order.id,
     paymentStatus: 'pending_payment',
   });
-  return Response.json({orderId: created.order.id, keyId, amount: total});
+  return Response.json({
+    result: {orderId: created.order.id, keyId, amount: total},
+  });
 }
 
 export async function createFeaturedOrder(env, db, body) {
@@ -141,5 +143,124 @@ export async function createFeaturedOrder(env, db, body) {
   if (!created.ok) {
     return err(500, 'internal', `Razorpay order failed: ${created.detail}`);
   }
-  return Response.json({orderId: created.order.id, keyId, amount: price});
+  return Response.json({
+    result: {orderId: created.order.id, keyId, amount: price},
+  });
+}
+
+export async function createListingFeeOrder(env, db, body, uid) {
+  const {creatorId} = body || {};
+  if (!creatorId || typeof creatorId !== 'string') {
+    return err(400, 'invalid-argument', 'creatorId is required.');
+  }
+  // A creator pays only their own fee: the caller must be the creator.
+  if (creatorId !== uid) {
+    return err(
+      403,
+      'permission-denied',
+      'You can only pay your own listing fee.',
+    );
+  }
+  const creator = await db.getDoc('creators', creatorId);
+  if (!creator) {
+    return err(404, 'not-found', 'Creator not found.');
+  }
+  if (creator.listingPaid === true) {
+    return err(
+      400,
+      'failed-precondition',
+      'The listing fee is already paid.',
+    );
+  }
+  const settings = await getSettings(db);
+  const fee = Number(settings.listingFeeInr);
+  if (!Number.isFinite(fee) || fee <= 0) {
+    return err(
+      400,
+      'failed-precondition',
+      'No listing fee is set. The owner sets it in the admin app Plans tab first.',
+    );
+  }
+  const ready = checkRazorpayReady(settings, env);
+  if (ready.error) return ready.error;
+  const {keyId} = ready;
+  const created = await createRazorpayOrderApi(env, keyId, {
+    amount: Math.round(fee * 100),
+    currency: 'INR',
+    receipt: `listing_${creatorId}`.slice(0, 40),
+    notes: {creatorId, kind: 'listingFee'},
+  });
+  if (!created.ok) {
+    return err(500, 'internal', `Razorpay order failed: ${created.detail}`);
+  }
+  return Response.json({
+    result: {orderId: created.order.id, keyId, amount: fee},
+  });
+}
+
+async function hmacHex(secret, message) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    {name: 'HMAC', hash: 'SHA-256'},
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(message),
+  );
+  return [...new Uint8Array(sig)]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export async function verifyListingFeePayment(env, db, body, uid) {
+  const {creatorId, paymentId, orderId, signature} = body || {};
+  if (!creatorId || !paymentId || !orderId || !signature) {
+    return err(
+      400,
+      'invalid-argument',
+      'creatorId, paymentId, orderId and signature are all required.',
+    );
+  }
+  if (creatorId !== uid) {
+    return err(
+      403,
+      'permission-denied',
+      'You can only verify your own listing fee.',
+    );
+  }
+  if (!env.RAZORPAY_SECRET) {
+    return err(
+      400,
+      'failed-precondition',
+      'Razorpay secret is not configured on the server.',
+    );
+  }
+  const expected = await hmacHex(
+    env.RAZORPAY_SECRET,
+    `${orderId}|${paymentId}`,
+  );
+  if (!safeEqual(expected, String(signature))) {
+    return Response.json({result: {verified: false}});
+  }
+  await db.patchDoc('creators', creatorId, {listingPaid: true});
+  await db.setDoc('listingFees', `${creatorId}_${orderId}`, {
+    creatorId,
+    paymentId,
+    orderId,
+    verifiedAt: new Date().toISOString(),
+  });
+  return Response.json({result: {verified: true}});
 }

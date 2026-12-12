@@ -159,6 +159,42 @@ class FunctionsService {
         'signature': signature,
       });
 
+  /// Asks the server to create a Razorpay order for the profile-listing
+  /// fee. The server checks the fee against content/settings (never from
+  /// the client) and returns order + key.
+  static Future<Map<String, dynamic>> createListingFeeOrder({
+    required String creatorId,
+  }) =>
+      _callWorker('createListingFeeOrder', {'creatorId': creatorId});
+
+  /// Asks the server to verify a listing-fee payment signature. Only a
+  /// verified payment marks the listing paid on the creator document.
+  /// Runs on the Worker (live today); the same check exists as a Cloud
+  /// Functions callable for when functions deploy.
+  static Future<Map<String, dynamic>> verifyListingFeePayment({
+    required String creatorId,
+    required String paymentId,
+    required String orderId,
+    required String signature,
+  }) =>
+      _callWorker('verifyListingFeePayment', {
+        'creatorId': creatorId,
+        'paymentId': paymentId,
+        'orderId': orderId,
+        'signature': signature,
+      });
+
+  /// Client rates a delivered campaign, once. Server-side (Worker): the
+  /// Worker checks the caller is the campaign's client, the campaign is
+  /// delivered and unrated, then writes the rating and updates the
+  /// creator's public rating aggregate.
+  static Future<Map<String, dynamic>> submitCampaignRating({
+    required String campaignId,
+    required int stars,
+  }) =>
+      _callWorker(
+          'submitCampaignRating', {'campaignId': campaignId, 'stars': stars});
+
   /// Sends a TEST email only, to the SMTP test recipient configured in the
   /// admin app (SMTP account sunmughan@gmail.com). Never used for booking
   /// mail; booking mail goes to the owner email via onBookingCreated.

@@ -1,7 +1,10 @@
-// Firestore access for the marketplace collections. Same rules as the
-// existing FirestoreService: public reads, writes from the app that owns
-// the action. Queries are single-field orderBy only, so no composite
-// indexes are needed (firestore.indexes.json stays empty).
+// Firestore access for the marketplace collections. Reads are scoped
+// by the rules in firestore.rules (party + ownership), never public
+// except for creator profiles, plans and content: a creator or client
+// sees only their own campaigns, bookings and notifications; the
+// Super Admin sees everything. Queries are single-field orderBy only,
+// so no composite indexes are needed (firestore.indexes.json stays
+// empty).
 //
 //   creators/<creatorId>          one doc per creator
 //   campaigns/<bookingId>         one doc per booking (same id as bookings)
@@ -13,6 +16,7 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'functions_service.dart';
 import 'marketplace_models.dart';
 
 class MarketplaceService {
@@ -61,11 +65,32 @@ class MarketplaceService {
       .snapshots()
       .map((s) => s.docs.map((d) => Campaign.fromMap(d.id, d.data())).toList());
 
+  /// The signed-in user's own campaigns, either side of them. One OR
+  /// query (two equality legs, no composite index needed). The rules
+  /// only ever return campaigns the caller is a party to, so the list
+  /// can never leak another user's bookings. Sorted client-side.
+  static Stream<List<Campaign>> campaignsForUserStream(String uid) => _db
+      .collection('campaigns')
+      .where(Filter.or(
+        Filter('creatorId', isEqualTo: uid),
+        Filter('clientUid', isEqualTo: uid),
+      ))
+      .snapshots()
+      .map((s) => s.docs.map((d) => Campaign.fromMap(d.id, d.data())).toList()
+        ..sort((a, b) => (b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0))
+            .compareTo(
+                a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0))));
+
   static Stream<Campaign?> campaignStream(String id) => _db
       .collection('campaigns')
       .doc(id)
       .snapshots()
       .map((d) => d.data() == null ? null : Campaign.fromMap(d.id, d.data()!));
+
+  static Future<Campaign?> campaignOnce(String id) async {
+    final d = await _db.collection('campaigns').doc(id).get();
+    return d.data() == null ? null : Campaign.fromMap(d.id, d.data()!);
+  }
 
   static Future<void> updateCampaign(
           String id, Map<String, dynamic> data) =>
@@ -74,10 +99,27 @@ class MarketplaceService {
   /// Marks a campaign delivered. Only the creator (admin app) calls this;
   /// the client sees it live. Sets deliveredAt, which is what the ranking
   /// on-time rate is computed from.
-  static Future<void> markDelivered(String id) => updateCampaign(id, {
-        'status': 'delivered',
-        'deliveredAt': FieldValue.serverTimestamp(),
-      });
+  /// Creator (or admin) marks a campaign delivered. Also bumps the
+  /// creator's public completedCount — only on the first delivery, so a
+  /// repeated tap never double-counts.
+  static Future<void> markDelivered(String id) async {
+    final ref = _db.collection('campaigns').doc(id);
+    final d = await ref.get();
+    final alreadyDelivered = d.data()?['status'] == 'delivered';
+    await updateCampaign(id, {
+      'status': 'delivered',
+      'deliveredAt': FieldValue.serverTimestamp(),
+    });
+    if (!alreadyDelivered) {
+      final creatorId = d.data()?['creatorId'] as String?;
+      if (creatorId != null && creatorId.isNotEmpty) {
+        await _db.collection('creators').doc(creatorId).set(
+          {'completedCount': FieldValue.increment(1)},
+          SetOptions(merge: true),
+        );
+      }
+    }
+  }
 
   /// Creator posts a new delivery date after a delay. Clears the delay
   /// note so the campaign stops showing Delayed once the date moves.
@@ -90,13 +132,17 @@ class MarketplaceService {
         'delayNotifiedAt': null,
       });
 
-  /// Client rates a delivered campaign, once. Only a delivered campaign
-  /// with no rating yet can be rated; the UI enforces the same rule.
+  /// Client rates a delivered campaign, once. Server-side (Worker): the
+  /// Worker checks the caller is the campaign's client, the campaign is
+  /// delivered and unrated, then writes the rating and updates the
+  /// creator's public rating aggregate. The client never writes the
+  /// creator doc directly, because the rules forbid it.
   static Future<void> rateCampaign(String id, int stars) {
     if (stars < 1 || stars > 5) {
       throw ArgumentError('Rating must be 1 to 5 stars.');
     }
-    return _db.collection('campaigns').doc(id).update({'rating': stars});
+    return FunctionsService.submitCampaignRating(
+        campaignId: id, stars: stars);
   }
 
   /// Toggles one deliverable checklist item. Index-based so the admin app
@@ -158,17 +204,23 @@ class MarketplaceService {
       });
 
   // ---- Notifications ----
-  /// Single-field query only (no composite index needed): role is
-  /// filtered client-side. Notifications are few per user at this scale.
-  static Stream<List<AppNotification>> notificationsStream(String role) =>
+  /// Inbox for ONE user only. The query filters by recipient uid
+  /// server-side (single-field query, sorted client-side, so no composite
+  /// index is needed); the rules refuse any read outside the recipient
+  /// (or Super Admin). Role is filtered client-side. Notifications are
+  /// few per user at this scale.
+  static Stream<List<AppNotification>> notificationsStream(
+          String role, String uid) =>
       _db
           .collection('notifications')
-          .orderBy('createdAt', descending: true)
+          .where('uid', isEqualTo: uid)
           .snapshots()
           .map((s) => s.docs
               .map((d) => AppNotification.fromMap(d.id, d.data()))
               .where((n) => n.role == role)
-              .toList());
+              .toList()
+            ..sort((a, b) => (b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0))
+                .compareTo(a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0))));
 
   static Future<void> writeNotification({
     required String title,
@@ -176,6 +228,7 @@ class MarketplaceService {
     required String screen,
     String? refId,
     required String role,
+    required String uid,
   }) =>
       _db.collection('notifications').add({
         'title': title,
@@ -183,16 +236,49 @@ class MarketplaceService {
         'screen': screen,
         'refId': refId,
         'role': role,
+        'uid': uid,
         'read': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
 
+  /// Booking status / payment change, told to both sides. No-ops for a
+  /// side whose uid is unknown (old bookings predate clientUid).
+  static Future<void> notifyBookingChange({
+    required String bookingId,
+    String? creatorUid,
+    String? clientUid,
+    required String title,
+    required String body,
+  }) async {
+    if (creatorUid != null && creatorUid.isNotEmpty) {
+      await writeNotification(
+        title: title,
+        body: body,
+        screen: 'booking',
+        refId: bookingId,
+        role: 'creator',
+        uid: creatorUid,
+      );
+    }
+    if (clientUid != null && clientUid.isNotEmpty) {
+      await writeNotification(
+        title: title,
+        body: body,
+        screen: 'booking',
+        refId: bookingId,
+        role: 'client',
+        uid: clientUid,
+      );
+    }
+  }
+
   static Future<void> markNotificationRead(String id) =>
       _db.collection('notifications').doc(id).update({'read': true});
 
-  static Future<void> markAllNotificationsRead(String role) async {
+  static Future<void> markAllNotificationsRead(String role, String uid) async {
     final q = await _db
         .collection('notifications')
+        .where('uid', isEqualTo: uid)
         .where('read', isEqualTo: false)
         .get();
     final batch = _db.batch();

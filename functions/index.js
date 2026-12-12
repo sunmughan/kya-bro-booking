@@ -148,6 +148,7 @@ exports.onBookingCreated = functions.firestore
         screen: 'campaign',
         refId: bookingId,
         role: 'creator',
+        uid: booking.creatorId,
         read: false,
         createdAt: FieldValue.serverTimestamp(),
       });
@@ -157,6 +158,7 @@ exports.onBookingCreated = functions.firestore
         screen: 'campaign',
         refId: bookingId,
         role: 'client',
+        ...(booking.clientUid ? {uid: booking.clientUid} : {}),
         read: false,
         createdAt: FieldValue.serverTimestamp(),
       });
@@ -440,6 +442,77 @@ exports.verifyFeaturedPayment = functions.https.onCall(async (data) => {
   return {verified: false};
 });
 
+// Dormant mirror of the Worker's verifyListingFeePayment (the app calls
+// the Worker today). Kept so the listing fee has the same server verify
+// path as Featured if the functions ever deploy. Only a signature the
+// server itself computes from RAZORPAY_SECRET can mark a listing paid.
+exports.verifyListingFeePayment = functions.https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new HttpsError('unauthenticated', 'Sign in first.');
+  }
+  const {creatorId, paymentId, orderId, signature} = data;
+  if (!creatorId || !paymentId || !orderId || !signature) {
+    throw new HttpsError(
+      'invalid-argument',
+      'creatorId, paymentId, orderId and signature are all required.',
+    );
+  }
+  if (creatorId !== context.auth.uid) {
+    throw new HttpsError(
+      'permission-denied',
+      'You can only verify your own listing fee.',
+    );
+  }
+  const creator = await db.collection('creators').doc(creatorId).get();
+  if (!creator.exists) {
+    throw new HttpsError('not-found', 'Creator not found.');
+  }
+  if (creator.data().listingPaid === true) {
+    return {verified: true};
+  }
+  const secret = process.env.RAZORPAY_SECRET;
+  if (!secret) {
+    throw new HttpsError(
+      'failed-precondition',
+      'Razorpay secret is not configured on the server.',
+    );
+  }
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+  let ok = false;
+  try {
+    ok = crypto.timingSafeEqual(
+      Buffer.from(expected, 'utf8'),
+      Buffer.from(String(signature), 'utf8'),
+    );
+  } catch (_) {
+    ok = false;
+  }
+  if (ok) {
+    await db.collection('creators').doc(creatorId).update({listingPaid: true});
+    await db
+      .collection('listingFees')
+      .doc(`${creatorId}_${orderId}`)
+      .set({
+        creatorId,
+        paymentId,
+        orderId,
+        verifiedAt: FieldValue.serverTimestamp(),
+      });
+    return {verified: true};
+  }
+  await db.collection('listingFees').add({
+    creatorId,
+    paymentId,
+    orderId,
+    verified: false,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  return {verified: false};
+});
+
 // ---------------- Campaign delay alerts + follow-up reminders ----------------
 // Runs hourly. A campaign past its delivery time that is not delivered
 // gets ONE delay alert (client + creator inbox, pushed by the trigger),
@@ -480,6 +553,7 @@ exports.checkCampaignDelays = functions.pubsub
           screen: 'campaign',
           refId: doc.id,
           role: 'client',
+          ...(c.clientUid ? {uid: c.clientUid} : {}),
           read: false,
           createdAt: FieldValue.serverTimestamp(),
         });
@@ -489,6 +563,7 @@ exports.checkCampaignDelays = functions.pubsub
           screen: 'campaign',
           refId: doc.id,
           role: 'creator',
+          uid: c.creatorId,
           read: false,
           createdAt: FieldValue.serverTimestamp(),
         });
@@ -504,6 +579,7 @@ exports.checkCampaignDelays = functions.pubsub
           screen: 'chat',
           refId: doc.id,
           role: 'client',
+          ...(c.clientUid ? {uid: c.clientUid} : {}),
           read: false,
           createdAt: FieldValue.serverTimestamp(),
         });
@@ -513,6 +589,7 @@ exports.checkCampaignDelays = functions.pubsub
           screen: 'campaign',
           refId: doc.id,
           role: 'creator',
+          uid: c.creatorId,
           read: false,
           createdAt: FieldValue.serverTimestamp(),
         });

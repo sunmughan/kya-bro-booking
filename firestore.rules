@@ -1,90 +1,205 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Public reads: the booking app must show profile/viral/engagement/
-    // plans/slots without a login.
-    match /content/{doc} { allow read: if true; allow write: if true; }
-    match /plans/{plan} { allow read: if true; allow write: if true; }
-    match /viralPicks/{pick} { allow read: if true; allow write: if true; }
-    match /slots/{slot} { allow read: if true; allow write: if true; }
-    match /blockedDays/{day} { allow read: if true; allow write: if true; }
-    // Bookings: anyone may read (to show their booking) and create via the
-    // transaction; status changes are owner actions in the admin app.
-    match /bookings/{booking} {
+    function isSignedIn() { return request.auth != null; }
+
+    // Super Admin = the owner's uid listed in the `config/superAdmins`
+    // allowlist doc ({uids: [...]}). The owner creates that doc once in
+    // the Firebase console; no client-settable field can ever grant it.
+    function isSuperAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/config/superAdmins)
+        && request.auth.uid in get(/databases/$(database)/documents/config/superAdmins).data.uids;
+    }
+
+    function isParty(doc) {
+      return isSignedIn()
+        && (doc.creatorId == request.auth.uid
+            || doc.clientUid == request.auth.uid);
+    }
+
+    // ---- Super-Admin allowlist + impersonation audit ----
+    match /config/superAdmins {
+      allow read: if isSignedIn();
+      allow write: if isSuperAdmin();
+    }
+    // Every impersonation start/end/action is recorded here. Super Admin
+    // writes and reads; entries are never edited or deleted.
+    match /impersonationAudit/{entry} {
+      allow read: if isSuperAdmin();
+      allow create: if isSuperAdmin();
+      allow update, delete: if false;
+    }
+
+    // ---- Public content: anyone reads; only Super Admin writes ----
+    match /content/{doc} { allow read: if true; allow write: if isSuperAdmin(); }
+    match /plans/{plan} { allow read: if true; allow write: if isSuperAdmin(); }
+    match /viralPicks/{pick} { allow read: if true; allow write: if isSuperAdmin(); }
+    match /blockedDays/{day} { allow read: if true; allow write: if isSuperAdmin(); }
+
+    // ---- Slots: per-creator ledger ----
+    // Read is public (the booking picker shows free/booked). Writes:
+    // Super Admin may free/block any slot. A signed-in user may only
+    // mark a slot 'booked' (the booking transaction), never free or
+    // block one — except the slot's own creator, who may free it again
+    // when postponing/rescheduling that booking.
+    match /slots/{slot} {
       allow read: if true;
-      allow create: if true;
-      allow update: if true;
+      allow create: if isSuperAdmin()
+        || (isSignedIn()
+            && request.resource.data.status == 'booked'
+            && request.resource.data.bookingId is string);
+      allow update: if isSuperAdmin()
+        || (isSignedIn()
+            && request.resource.data.status == 'booked'
+            && request.resource.data.bookingId is string)
+        || (isSignedIn()
+            && resource.data.bookingId is string
+            && request.resource.data.status == 'free'
+            && exists(/databases/$(database)/documents/bookings/$(resource.data.bookingId))
+            && get(/databases/$(database)/documents/bookings/$(resource.data.bookingId)).data.creatorId == request.auth.uid);
       allow delete: if false;
     }
-    // Marketplace: creators, campaigns, chat, notifications, device
-    // tokens, Featured plans and purchases. Public reads (browse, ranking
-    // and campaign tracking need no login); writes from the app that owns
-    // the action, same open-until-Auth model as the rules above. The
-    // server (Cloud Functions Admin SDK) bypasses rules for the writes
-    // that must be trusted: Featured activation and delay flags.
+
+    // ---- Bookings: only the two parties + Super Admin ----
+    // Create: the booker owns it (clientUid == their uid), or Super Admin
+    // (including when impersonating a client). Update is field-scoped:
+    // the creator changes status/payment/upi; the client only records
+    // their UPI return and Razorpay receipt fields, and may only ever
+    // set paymentStatus to 'failed' (a 'paid' comes from the server
+    // verify or from the creator/admin confirming it).
+    match /bookings/{booking} {
+      allow read: if isSuperAdmin() || isParty(resource.data);
+      allow create: if isSignedIn()
+        && (isSuperAdmin()
+            || request.resource.data.clientUid == request.auth.uid);
+      allow update: if isSuperAdmin()
+        || (isSignedIn()
+            && resource.data.creatorId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['status', 'paymentStatus', 'upiStatus']))
+        || (isSignedIn()
+            && resource.data.clientUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['upiStatus', 'razorpayPaymentId', 'razorpayOrderId',
+                          'razorpaySignature', 'paymentVerification',
+                          'paymentStatus'])
+            && (!request.resource.data.diff(resource.data).affectedKeys()
+                    .hasAny(['paymentStatus'])
+                || request.resource.data.paymentStatus == 'failed'));
+      allow delete: if false;
+    }
+
+    // ---- Creators: public profile read; owner + Super Admin write ----
+    // Phone stays in the public doc: it is the public bio number shown
+    // on the profile. WhatsApp + email live in creators/<uid>/private/
+    // contact (owner + Super Admin only). Server-managed fields
+    // (listingPaid, aggregates, featured) can never be set by the owner
+    // on their own doc — only the server or Super Admin writes them.
     match /creators/{creator} {
       allow read: if true;
-      allow create: if true;
-      allow update: if true;
+      allow create: if isSignedIn()
+        && request.auth.uid == creator
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isSuperAdmin()
+        || (isSignedIn()
+            && request.auth.uid == creator
+            && request.resource.data.ownerUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasNone(['listingPaid', 'completedCount', 'ratingAvg',
+                          'ratingCount', 'featuredUntil', 'featuredPlanId']));
       allow delete: if false;
+      match /private/{doc} {
+        allow read, write: if isSuperAdmin()
+          || (isSignedIn() && request.auth.uid == creator);
+      }
     }
+
+    // ---- Campaigns + chat: only the two parties + Super Admin ----
+    // Public stats (bookings done, rating) come from the aggregates on
+    // the creator doc, never from reading campaigns. Parties may update
+    // anything except the identity fields and the rating (ratings are
+    // written server-side by the Worker after verifying the caller).
     match /campaigns/{campaign} {
-      allow read: if true;
-      allow create: if true;
-      allow update: if true;
+      allow read: if isSuperAdmin() || isParty(resource.data);
+      allow create: if isSignedIn()
+        && (isSuperAdmin()
+            || request.resource.data.clientUid == request.auth.uid);
+      allow update: if isSuperAdmin()
+        || (isParty(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasNone(['rating', 'clientUid', 'creatorId', 'bookingId']));
       allow delete: if false;
       match /messages/{message} {
-        allow read: if true;
-        allow create: if true;
-        allow update: if false;
-        allow delete: if false;
+        allow read: if isSuperAdmin()
+          || isParty(get(/databases/$(database)/documents/campaigns/$(campaign)).data);
+        allow create: if isSignedIn()
+          && isParty(get(/databases/$(database)/documents/campaigns/$(campaign)).data);
+        allow update, delete: if false;
       }
     }
+
+    // ---- Notifications: recipient-scoped inbox ----
+    // Read: the recipient or Super Admin. Update: the recipient, read
+    // flag only. Create: any signed-in user (inbox items are written by
+    // whoever performs the action — including the booking transaction,
+    // which notifies a displaced client the booker is not a party to —
+    // so create cannot be party-scoped; items are addressed to one uid
+    // and no one else can read them).
     match /notifications/{notification} {
-      allow read: if true;
-      allow create: if true;
-      allow update: if true;
+      allow read: if isSuperAdmin()
+        || resource.data.uid == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.uid is string;
+      allow update: if isSuperAdmin()
+        || (resource.data.uid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['read']));
       allow delete: if false;
     }
+
+    // ---- Devices + follows: keyed by the FCM token, which only the
+    // device itself knows. Possession of the token is the capability;
+    // any signed-in user may register their own token.
     match /devices/{device} {
-      allow read: if true;
-      allow create: if true;
-      allow update: if true;
-      allow delete: if true;
+      allow read, write: if isSignedIn();
       match /follows/{creator} {
-        allow read: if true;
-        allow create: if true;
+        allow read, create, delete: if isSignedIn();
         allow update: if false;
-        allow delete: if true;
       }
     }
+
     match /featuredPlans/{plan} {
       allow read: if true;
-      allow create: if true;
-      allow update: if true;
-      allow delete: if true;
+      allow write: if isSuperAdmin();
     }
     match /featuredPurchases/{purchase} {
-      allow read: if true;
-      allow create: if true;
-      allow update: if false;
-      allow delete: if false;
+      allow read: if isSuperAdmin()
+        || resource.data.creatorId == request.auth.uid;
+      allow create: if isSignedIn()
+        && (isSuperAdmin()
+            || request.resource.data.creatorId == request.auth.uid);
+      allow update, delete: if false;
     }
-    // Instagram token vault: the Connect Instagram button stores the
-    // server-held long-lived token here. NO client — not the booking
-    // app, not the admin app, not any reader — may read or write it:
-    // only the Cloud Functions Admin SDK (which bypasses rules) touches
-    // this collection. The admin app reads only the token-free status
-    // document content/instagramConnection (covered by the content rule
-    // above: connected flag, username, IG user id, expiry — never a token).
+    // Listing-fee receipts: written only by the server (Worker service
+    // account bypasses rules) after a verified Razorpay payment.
+    match /listingFees/{fee} {
+      allow read: if isSuperAdmin()
+        || resource.data.creatorId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // ---- Server-only vaults: no client may read or write ----
+    // Instagram/Facebook tokens + pending connect states, and the SMTP
+    // password vault: only the Cloud Functions Admin SDK / Worker
+    // service account touches these. The apps read only the token-free
+    // status documents (content/instagramConnection).
     match /adminSecrets/{doc} { allow read: if false; allow write: if false; }
-    // Per-creator Instagram tokens + pending connect states: same rule,
-    // server-only (Worker service account). The creator document holds
-    // only the token-free status + verified numbers.
     match /creatorInstagramTokens/{uid} { allow read: if false; allow write: if false; }
     match /instagramPendingStates/{state} { allow read: if false; allow write: if false; }
     match /creatorFacebookTokens/{uid} { allow read: if false; allow write: if false; }
     match /facebookPendingStates/{state} { allow read: if false; allow write: if false; }
+
     // Username claims (usernames/<lowercase-username> = {uid}).
     // Create is refused when the doc already exists, so a username can
     // never be claimed twice — the registration transaction relies on
@@ -95,10 +210,5 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
     }
-    // SECURITY NOTE — tighten before wide public distribution: enable
-    // Firebase Auth for the admin app and replace the `allow write: if true`
-    // lines above with `allow write: if request.auth != null;` (and
-    // `allow update: if request.auth != null;` for bookings). The admin
-    // APK is distributed to the owner only until then.
   }
 }

@@ -1,11 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'campaigns_ui.dart';
-import 'config.dart';
 import 'firestore_service.dart';
 import 'functions_service.dart';
 import 'marketplace_models.dart';
@@ -13,58 +10,26 @@ import 'marketplace_service.dart';
 import 'marketplace_theme.dart';
 import 'animations.dart';
 import 'models.dart';
-import 'notification_service.dart';
 import 'payment_service.dart';
-import 'splash.dart';
+import 'roles.dart';
 import 'upi_service.dart';
 
-/// ADMIN APP — second entry point of the same project.
-/// Build it with: flutter build apk -t lib/main_admin.dart
-/// Distribute the admin APK to the owner only. It writes the same Firestore
-/// documents the public app reads, so changes appear with no code change.
-/// Note: v1 has no Firebase Auth gate (see README "Security note"); add
-/// Auth and tighten firestore.rules before any public distribution.
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  if (AppConfig.firebaseConfigured) {
-    try {
-      await Firebase.initializeApp(
-        options: FirebaseOptions(
-          apiKey: AppConfig.firebaseApiKey,
-          appId: AppConfig.firebaseAppId,
-          messagingSenderId: AppConfig.firebaseMessagingSenderId,
-          projectId: AppConfig.firebaseProjectId,
-          storageBucket: AppConfig.firebaseStorageBucket,
-        ),
-      );
-      FirestoreService.available = true;
-      // Anonymous sign-in is best-effort: it gives the app a Firebase ID
-      // token to present to the Cloudflare Worker (see functions_service).
-      try {
-        await FirebaseAuth.instance.signInAnonymously();
-      } catch (_) {}
-      try {
-        await NotificationService.init(role: 'creator');
-      } catch (_) {}
-    } catch (_) {
-      FirestoreService.available = false;
-    }
-  }
-  runApp(const AdminApp());
-}
+/// SUPER ADMIN section of the single app (one APK, one entry
+/// lib/main.dart). The old separate admin APK (`lib/main_admin.dart`)
+/// is gone: these nine sections live under the Admin tab, visible only
+/// to the Super Admin (uid allowlist, enforced in firestore.rules).
+/// There is no separate admin sign-in: the Super Admin is the signed-in
+/// owner, and every section here is unreachable for anyone else.
 
-class AdminApp extends StatelessWidget {
-  const AdminApp({super.key});
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-        title: 'हमर Creators Admin',
-        theme: MarketplaceTheme.theme,
-        home: const BrandedSplash(child: AdminHome()),
-      );
-}
+typedef ViewAsCallback = void Function({
+  required String targetUid,
+  required String targetLabel,
+  required AppRole targetRole,
+});
 
 class AdminHome extends StatefulWidget {
-  const AdminHome({super.key});
+  final ViewAsCallback? onViewAs;
+  const AdminHome({super.key, this.onViewAs});
   @override
   State<AdminHome> createState() => _AdminHomeState();
 }
@@ -79,7 +44,7 @@ class _AdminHomeState extends State<AdminHome> {
         body: const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('Firebase is not connected yet. Complete the Firebase console step in the README, then the admin app can manage content, plans, slots and bookings.'))),
       );
     }
-    final pages = [const DashboardPage(), const PlansPage(), const PaymentsPage(), const BookingsPage(), const AdminCampaignsPage(), const CreatorsPage(), const ContentPage(), const SlotsPage(), const SmtpPage()];
+    final pages = [const DashboardPage(), const PlansPage(), const PaymentsPage(), BookingsPage(onViewAs: widget.onViewAs), const AdminCampaignsPage(), CreatorsPage(onViewAs: widget.onViewAs), const ContentPage(), const SlotsPage(), const SmtpPage()];
     // Nine sections do not fit a bottom bar: at 10px the labels clip
     // ("Dashbo…", "Campaig…"). A drawer shows every label in full.
     const navItems = [
@@ -217,6 +182,7 @@ class PlansPage extends StatefulWidget {
 
 class _PlansPageState extends State<PlansPage> {
   final _mult = TextEditingController();
+  final _fee = TextEditingController();
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<Plan>>(
@@ -228,7 +194,9 @@ class _PlansPageState extends State<PlansPage> {
             stream: FirestoreService.settingsStream(),
             builder: (c, ss) {
               if (_mult.text.isEmpty) _mult.text = (ss.data?.nextDayMultiplier ?? 1.25).toString();
-              return Card(
+              if (_fee.text.isEmpty) _fee.text = (ss.data?.listingFeeInr ?? 0).toString();
+              return Column(children: [
+              Card(
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -252,7 +220,33 @@ class _PlansPageState extends State<PlansPage> {
                     const Text('12h = 2.0x and 24h = 1.5x are fixed. Normal = 1.0x.', style: TextStyle(fontSize: 12, color: Colors.grey)),
                   ]),
                 ),
-              );
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Profile-listing fee in INR (0 = no fee). Creators pay it once via Razorpay to the platform account; the listing is marked paid only after server verification.', style: TextStyle(fontWeight: FontWeight.bold)),
+                    Row(children: [
+                      Expanded(child: TextField(controller: _fee, keyboardType: TextInputType.number, decoration: const InputDecoration(border: OutlineInputBorder()))),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: () async {
+                          final v = int.tryParse(_fee.text);
+                          if (v == null || v < 0) {
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter 0 or a positive amount.')));
+                            return;
+                          }
+                          await FirestoreService.saveSettings({'listingFeeInr': v});
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved.')));
+                        },
+                        child: const Text('Save'),
+                      ),
+                    ]),
+                  ]),
+                ),
+              ),
+              ]);
             },
           ),
           const SizedBox(height: 12),
@@ -590,7 +584,37 @@ class _SmtpPageState extends State<SmtpPage> {
 }
 
 class BookingsPage extends StatelessWidget {
-  const BookingsPage({super.key});
+  final ViewAsCallback? onViewAs;
+  const BookingsPage({super.key, this.onViewAs});
+
+  Future<void> _setStatus(BuildContext context, Booking b, String status) async {
+    // Postponed / rescheduled free the slot again, so the hour becomes
+    // bookable; plain status changes do not touch the slot.
+    if (status == 'postponed' || status == 'rescheduled') {
+      await FirestoreService.postponeBooking(b.id, b.slotId, status);
+    } else {
+      await FirestoreService.setBookingStatus(b.id, status);
+    }
+    await MarketplaceService.notifyBookingChange(
+      bookingId: b.id,
+      creatorUid: b.creatorId,
+      clientUid: b.clientUid,
+      title: 'Booking $status',
+      body: '${b.name} — ${b.slotDate} ${b.slotStart} is now $status.',
+    );
+  }
+
+  Future<void> _setPayment(BuildContext context, Booking b, String status) async {
+    await FirestoreService.setBookingPaymentStatus(b.id, status);
+    await MarketplaceService.notifyBookingChange(
+      bookingId: b.id,
+      creatorUid: b.creatorId,
+      clientUid: b.clientUid,
+      title: 'Payment $status',
+      body: '${b.name} — ${b.slotDate} ${b.slotStart} payment is now $status.',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<Booking>>(
@@ -601,27 +625,41 @@ class BookingsPage extends StatelessWidget {
         return ListView(
           children: bookings.map((b) => Card(
             child: ListTile(
-              title: Text('${b.name}: ${b.type} (${b.status})'),
+              title: Text('${b.name}: ${b.service ?? b.type} (${b.status})${b.urgent ? ' • URGENT' : ''}'),
               subtitle: Text('${b.slotDate} ${b.slotStart} • ${b.purpose} • urgency ${b.urgencyTier ?? 'n/a'} (${b.multiplier ?? 'n/a'}x) • total ${b.totalPrice == null ? 'TBD' : b.totalPrice.toString()} • payment ${b.paymentStatus}'),
-              trailing: PopupMenuButton<String>(
-                onSelected: (v) => FirestoreService.setBookingStatus(b.id, v),
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'confirmed', child: Text('Confirm')),
-                  PopupMenuItem(value: 'done', child: Text('Done')),
-                  PopupMenuItem(value: 'new', child: Text('Back to New')),
-                ],
-              ),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (b.clientUid != null && onViewAs != null)
+                  IconButton(
+                    icon: const Icon(Icons.visibility),
+                    tooltip: 'View as ${b.name}',
+                    onPressed: () => onViewAs!(
+                      targetUid: b.clientUid!,
+                      targetLabel: b.name,
+                      targetRole: AppRole.public,
+                    ),
+                  ),
+                PopupMenuButton<String>(
+                  onSelected: (v) => _setStatus(context, b, v),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'confirmed', child: Text('Confirm')),
+                    PopupMenuItem(value: 'done', child: Text('Done')),
+                    PopupMenuItem(value: 'postponed', child: Text('Postpone (frees the slot)')),
+                    PopupMenuItem(value: 'rescheduled', child: Text('Move to another time (frees the slot)')),
+                    PopupMenuItem(value: 'new', child: Text('Back to New')),
+                  ],
+                ),
+              ]),
               onTap: () => showDialog(
                 context: context,
                 builder: (_) => AlertDialog(
                   title: Text('Booking ${b.id}'),
-                  content: Text('Name: ${b.name}\nPurpose: ${b.purpose}\nType: ${b.type}${b.storyCount != null ? ' x${b.storyCount}' : ''}${b.durationSeconds != null ? ' ${b.durationSeconds}s' : ''}\nPackage: ${b.packageKind ?? 'none'}\nSlot: ${b.slotDate} ${b.slotStart}\nUrgency: ${b.urgencyTier} x${b.multiplier}\nBase: ${b.basePrice ?? 'TBD'} Total: ${b.totalPrice ?? 'TBD'}\nPayment: ${b.paymentStatus}\nStatus: ${b.status}'),
+                  content: Text('Name: ${b.name}\nPurpose: ${b.purpose}\nType: ${b.type}${b.storyCount != null ? ' x${b.storyCount}' : ''}${b.durationSeconds != null ? ' ${b.durationSeconds}s' : ''}\nService: ${b.service ?? 'n/a'}${b.urgent ? ' (URGENT, 3X)' : ''}\nPackage: ${b.packageKind ?? 'none'}\nSlot: ${b.slotDate} ${b.slotStart}\nUrgency: ${b.urgencyTier} x${b.multiplier}\nBase: ${b.basePrice ?? 'TBD'} Total: ${b.totalPrice ?? 'TBD'}\nPayment: ${b.paymentStatus}\nStatus: ${b.status}'),
                   actions: [
                     TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
-                    FilledButton(onPressed: () { FirestoreService.setBookingStatus(b.id, 'confirmed'); Navigator.pop(context); }, child: const Text('Confirm')),
-                    FilledButton(onPressed: () { FirestoreService.setBookingStatus(b.id, 'done'); Navigator.pop(context); }, child: const Text('Done')),
-                    TextButton(onPressed: () { FirestoreService.setBookingPaymentStatus(b.id, 'paid'); Navigator.pop(context); }, child: const Text('Mark paid')),
-                    TextButton(onPressed: () { FirestoreService.setBookingPaymentStatus(b.id, 'failed'); Navigator.pop(context); }, child: const Text('Mark failed')),
+                    FilledButton(onPressed: () { _setStatus(context, b, 'confirmed'); Navigator.pop(context); }, child: const Text('Confirm')),
+                    FilledButton(onPressed: () { _setStatus(context, b, 'done'); Navigator.pop(context); }, child: const Text('Done')),
+                    TextButton(onPressed: () { _setPayment(context, b, 'paid'); Navigator.pop(context); }, child: const Text('Mark paid')),
+                    TextButton(onPressed: () { _setPayment(context, b, 'failed'); Navigator.pop(context); }, child: const Text('Mark failed')),
                   ],
                 ),
               ),
@@ -916,11 +954,32 @@ class SlotsPage extends StatefulWidget {
 
 class _SlotsPageState extends State<SlotsPage> {
   DateTime _day = DateTime.now();
+  String? _creatorId;
   final _reason = TextEditingController();
   @override
   Widget build(BuildContext context) {
     final dayKey = '${_day.year}-${_day.month.toString().padLeft(2, '0')}-${_day.day.toString().padLeft(2, '0')}';
-    return ListView(padding: const EdgeInsets.all(16), children: [
+    return StreamBuilder<List<Creator>>(
+      stream: MarketplaceService.creatorsStream(),
+      builder: (c, snap) {
+        final creators = snap.data ?? [];
+        // Slots are per creator: one creator's booking never blocks
+        // another creator's day.
+        final creatorId =
+            _creatorId ?? (creators.isNotEmpty ? creators.first.id : 'kya-bro');
+        return ListView(padding: const EdgeInsets.all(16), children: [
+      Row(children: [
+        const Text('Creator: '),
+        DropdownButton<String>(
+          value: creators.any((x) => x.id == creatorId) ? creatorId : null,
+          hint: const Text('Pick a creator'),
+          items: creators
+              .map((cr) => DropdownMenuItem(
+                  value: cr.id, child: Text(cr.displayName)))
+              .toList(),
+          onChanged: (v) => setState(() => _creatorId = v),
+        ),
+      ]),
       Row(children: [
         Expanded(child: Text('Day: $dayKey')),
         TextButton(
@@ -950,9 +1009,9 @@ class _SlotsPageState extends State<SlotsPage> {
         ),
       ]),
       const SizedBox(height: 12),
-      const Text('Slots for this day (status free/booked/blocked; booking via the public app creates booked slots automatically)', style: TextStyle(fontSize: 13)),
+      const Text('Slots for this creator on this day (status free/booked/blocked; booking via the public app creates booked slots automatically)', style: TextStyle(fontSize: 13)),
       StreamBuilder<List<Slot>>(
-        stream: FirestoreService.slotsForDayStream(_day),
+        stream: FirestoreService.slotsForDayStream(creatorId, _day),
         builder: (c, s) {
           final slots = s.data ?? [];
           if (slots.isEmpty) return const Padding(padding: EdgeInsets.all(16), child: Text('No slot documents yet for this day. Default day times (09:00 to 18:00) are bookable in the public app until booked or blocked.'));
@@ -968,7 +1027,9 @@ class _SlotsPageState extends State<SlotsPage> {
           );
         },
       ),
-    ]);
+        ]);
+      },
+    );
   }
 }
 
@@ -988,35 +1049,44 @@ class AdminCampaignsPage extends StatelessWidget {
             'status': 'in_progress',
             'acceptedAt': FieldValue.serverTimestamp(),
           });
-          await MarketplaceService.writeNotification(
-            title: 'Creator accepted your brief',
-            body: '${cp.creatorName} accepted the ${cp.title} brief.',
-            screen: 'chat',
-            refId: cp.id,
-            role: 'client',
-          );
+          if (cp.clientUid != null) {
+            await MarketplaceService.writeNotification(
+              title: 'Creator accepted your brief',
+              body: '${cp.creatorName} accepted the ${cp.title} brief.',
+              screen: 'chat',
+              refId: cp.id,
+              role: 'client',
+              uid: cp.clientUid!,
+            );
+          }
         case 'waiting_client':
           await MarketplaceService.updateCampaign(
               cp.id, {'status': 'waiting_client'});
-          await MarketplaceService.writeNotification(
-            title: 'Creator is waiting on you',
-            body: '${cp.creatorName} needs something from you for ${cp.title}.',
-            screen: 'campaign',
-            refId: cp.id,
-            role: 'client',
-          );
+          if (cp.clientUid != null) {
+            await MarketplaceService.writeNotification(
+              title: 'Creator is waiting on you',
+              body: '${cp.creatorName} needs something from you for ${cp.title}.',
+              screen: 'campaign',
+              refId: cp.id,
+              role: 'client',
+              uid: cp.clientUid!,
+            );
+          }
         case 'waiting_creator':
           await MarketplaceService.updateCampaign(
               cp.id, {'status': 'waiting_creator'});
         case 'delivered':
           await MarketplaceService.markDelivered(cp.id);
-          await MarketplaceService.writeNotification(
-            title: 'Delivery ready to review',
-            body: '${cp.creatorName} delivered ${cp.title}.',
-            screen: 'campaign',
-            refId: cp.id,
-            role: 'client',
-          );
+          if (cp.clientUid != null) {
+            await MarketplaceService.writeNotification(
+              title: 'Delivery ready to review',
+              body: '${cp.creatorName} delivered ${cp.title}.',
+              screen: 'campaign',
+              refId: cp.id,
+              role: 'client',
+              uid: cp.clientUid!,
+            );
+          }
       }
       if (context.mounted) {
         ScaffoldMessenger.of(context)
@@ -1061,14 +1131,17 @@ class AdminCampaignsPage extends StatelessWidget {
     try {
       await MarketplaceService.postNewDeliveryDate(
           cp.id, d, note.text.trim());
-      await MarketplaceService.writeNotification(
-        title: 'Delay alert: ${cp.title}',
-        body:
-            '${cp.creatorName} moved delivery to ${d.day}/${d.month}. Tap to see the updated timeline and reply.',
-        screen: 'campaign',
-        refId: cp.id,
-        role: 'client',
-      );
+      if (cp.clientUid != null) {
+        await MarketplaceService.writeNotification(
+          title: 'Delay alert: ${cp.title}',
+          body:
+              '${cp.creatorName} moved delivery to ${d.day}/${d.month}. Tap to see the updated timeline and reply.',
+          screen: 'campaign',
+          refId: cp.id,
+          role: 'client',
+          uid: cp.clientUid!,
+        );
+      }
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('New date posted.')));
@@ -1212,7 +1285,8 @@ class _DeliverablesPageState extends State<_DeliverablesPage> {
 /// confirmation. Everything here writes to the creators collection the
 /// public app reads — no values are hardcoded.
 class CreatorsPage extends StatefulWidget {
-  const CreatorsPage({super.key});
+  final ViewAsCallback? onViewAs;
+  const CreatorsPage({super.key, this.onViewAs});
   @override
   State<CreatorsPage> createState() => _CreatorsPageState();
 }
@@ -1241,6 +1315,13 @@ class _CreatorsPageState extends State<CreatorsPage> {
       _mLikes = TextEditingController(),
       _mComments = TextEditingController(),
       _mShares = TextEditingController();
+  // Public stats shown on the profile + ranking. completedCount grows
+  // automatically on delivery; rating comes from server-verified
+  // ratings. The owner sets these here only for legacy creators whose
+  // history predates the aggregates.
+  final _completed = TextEditingController(),
+      _ratingAvg = TextEditingController(),
+      _ratingCount = TextEditingController();
   bool _loadedFor = false;
   String _loadedId = '';
 
@@ -1270,6 +1351,9 @@ class _CreatorsPageState extends State<CreatorsPage> {
     _mLikes.text = cr.monthLikes?.toString() ?? '';
     _mComments.text = cr.monthComments?.toString() ?? '';
     _mShares.text = cr.monthShares?.toString() ?? '';
+    _completed.text = cr.completedCount.toString();
+    _ratingAvg.text = cr.ratingAvg > 0 ? cr.ratingAvg.toStringAsFixed(1) : '';
+    _ratingCount.text = cr.ratingCount > 0 ? cr.ratingCount.toString() : '';
   }
 
   Future<void> _save(String id) async {
@@ -1303,6 +1387,9 @@ class _CreatorsPageState extends State<CreatorsPage> {
       'monthLikes': n(_mLikes),
       'monthComments': n(_mComments),
       'monthShares': n(_mShares),
+      'completedCount': n(_completed) ?? 0,
+      'ratingAvg': double.tryParse(_ratingAvg.text) ?? 0,
+      'ratingCount': n(_ratingCount) ?? 0,
     });
     if (mounted) {
       ScaffoldMessenger.of(context)
@@ -1371,6 +1458,20 @@ class _CreatorsPageState extends State<CreatorsPage> {
             Text('Edit ${selected.displayName}',
                 style:
                     const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            if (widget.onViewAs != null) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.visibility),
+                label: Text('View as ${selected.displayName}'),
+                onPressed: () => widget.onViewAs!(
+                  targetUid: selected.id,
+                  targetLabel: selected.displayName,
+                  targetRole: AppRole.creator,
+                ),
+              ),
+              const Text('Opens this creator account exactly as they see it. Every action is audited.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey)),
+            ],
             TextField(controller: _display, decoration: const InputDecoration(labelText: 'Display name')),
             TextField(controller: _creator, decoration: const InputDecoration(labelText: 'Creator name')),
             TextField(controller: _handle, decoration: const InputDecoration(labelText: 'Handle')),
@@ -1444,6 +1545,18 @@ class _CreatorsPageState extends State<CreatorsPage> {
                 style: TextStyle(fontWeight: FontWeight.bold)),
             TextField(controller: _payoutUpi, decoration: const InputDecoration(labelText: 'Payout UPI ID')),
             TextField(controller: _payoutBank, decoration: const InputDecoration(labelText: 'Bank account (e.g. HDFC Bank, ending 4821)')),
+            const SizedBox(height: 12),
+            const Text('Listing fee + public stats',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            SwitchListTile(
+              title: Text(selected.listingPaid ? 'Listing fee: paid' : 'Listing fee: not paid'),
+              subtitle: const Text('Manual override. Normally set by a verified Razorpay payment, never by the creator.'),
+              value: selected.listingPaid,
+              onChanged: (v) async {
+                await MarketplaceService.saveCreator(selected.id, {'listingPaid': v});
+              },
+            ),
+            Row(children: [Expanded(child: TextField(controller: _completed, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Bookings done'))), const SizedBox(width: 8), Expanded(child: TextField(controller: _ratingAvg, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Rating avg (0-5)'))), const SizedBox(width: 8), Expanded(child: TextField(controller: _ratingCount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Ratings count')))]),
             const SizedBox(height: 12),
             FilledButton(
               onPressed: () => _save(selected.id),

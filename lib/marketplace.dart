@@ -9,6 +9,7 @@
 // Book opens the real booking flow for that creator, Approach opens the
 // creator profile, Mark all read updates Firestore.
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'creator_logic.dart';
@@ -28,7 +29,7 @@ typedef OpenScreen = void Function(String screen, String? refId);
 /// import cycle with the app entry point.
 class MarketplaceNavigation {
   static void Function(BuildContext context, String creatorId,
-      String creatorName)? openBooking;
+      String creatorName, {String? service})? openBooking;
   static void Function(BuildContext context)? openBrowse;
 }
 
@@ -181,13 +182,13 @@ class _BrowsePageState extends State<BrowsePage> {
           const Text('Ranked by bookings and ratings',
               style: TextStyle(color: MarketplaceTheme.muted)),
           const SizedBox(height: 8),
-          StreamBuilder<List<Campaign>>(
-            stream: MarketplaceService.campaignsStream(),
-            builder: (c, csnap) {
-              final delivered = (csnap.data ?? [])
-                  .where((cp) => cp.isDelivered)
-                  .toList();
-              final ranks = rankCreators(delivered).take(5).toList();
+          Builder(
+            builder: (c) {
+              // Ranks come from the public aggregates on the creator
+              // docs — campaigns are party-scoped and must never be
+              // read to rank strangers.
+              final ranks =
+                  rankCreatorsFromAggregates(all).take(5).toList();
               if (ranks.isEmpty) {
                 return const Card(
                   child: ListTile(
@@ -315,7 +316,7 @@ class _CreatorCard extends StatelessWidget {
 
 // ---------------- Creator profile ----------------
 
-class CreatorProfilePage extends StatelessWidget {
+class CreatorProfilePage extends StatefulWidget {
   final String creatorId;
   final OpenScreen onOpen;
   const CreatorProfilePage({
@@ -323,38 +324,89 @@ class CreatorProfilePage extends StatelessWidget {
     required this.creatorId,
     required this.onOpen,
   });
+  @override
+  State<CreatorProfilePage> createState() => _CreatorProfilePageState();
+}
 
+class _CreatorProfilePageState extends State<CreatorProfilePage> {
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Creator profile')),
-      body: StreamBuilder<Creator?>(
-        stream: MarketplaceService.creatorStream(creatorId),
-        builder: (c, snap) {
-          final cr = snap.data;
-          if (cr == null || cr.isEmpty) {
-            return const EmptyState(
-              title: 'Creator not found',
-              body:
-                  'This creator profile is not set up yet. The owner adds creator details in the admin app.',
-            );
-          }
-          return StreamBuilder<List<Campaign>>(
-            stream: MarketplaceService.campaignsStream(),
-            builder: (c, csnap) {
-              final mine = (csnap.data ?? [])
-                  .where((cp) => cp.creatorId == creatorId)
-                  .toList();
-              final delivered =
-                  mine.where((cp) => cp.isDelivered).toList();
-              final rated =
-                  delivered.where((cp) => cp.rating != null).toList();
-              final ratingAvg = rated.isEmpty
-                  ? null
-                  : rated.map((cp) => cp.rating!).reduce((a, b) => a + b) /
-                      rated.length;
-              return FadeSlideIn(
-                child: ListView(padding: const EdgeInsets.all(16), children: [
+    return DefaultTabController(
+      length: 4,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Creator profile'),
+          bottom: const TabBar(tabs: [
+            Tab(text: 'Overview'),
+            Tab(text: 'Ads'),
+            Tab(text: 'Shoots'),
+            Tab(text: 'Videos'),
+          ]),
+        ),
+        body: StreamBuilder<Creator?>(
+          stream: MarketplaceService.creatorStream(widget.creatorId),
+          builder: (c, snap) {
+            final cr = snap.data;
+            if (cr == null || cr.isEmpty) {
+              return const EmptyState(
+                title: 'Creator not found',
+                body:
+                    'This creator profile is not set up yet. The owner adds creator details in the admin app.',
+              );
+            }
+            return TabBarView(children: [
+              _overview(cr),
+              _serviceTab(cr, 'Ads'),
+              _serviceTab(cr, 'Shoots'),
+              _serviceTab(cr, 'Videos'),
+            ]);
+          },
+        ),
+      ),
+    );
+  }
+
+  /// One service per tab: what it is, whether the creator offers it,
+  /// and a direct book button that opens the booking form with that
+  /// service preselected. Payment goes to the creator's own UPI.
+  Widget _serviceTab(Creator cr, String service) {
+    final offered = cr.services.isEmpty || cr.services.contains(service);
+    const descriptions = {
+      'Ads':
+          'Short promotional videos for your business, made by this creator.',
+      'Shoots': 'On-location shoots with this creator.',
+      'Videos': 'Custom video content made for you.',
+    };
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      Text(service,
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 8),
+      Text(descriptions[service]!),
+      const SizedBox(height: 8),
+      if (!offered)
+        const Text('This creator does not list this service.',
+            style: TextStyle(color: MarketplaceTheme.muted))
+      else ...[
+        if (cr.upiId == null || cr.upiId!.isEmpty)
+          const Text(
+              'This creator has not set a UPI ID yet, so direct UPI payment is unavailable. Booking still works; the owner confirms payment.',
+              style: TextStyle(color: MarketplaceTheme.muted))
+        else
+          Text('Payment goes directly to the creator UPI ${cr.upiId}.'),
+        const SizedBox(height: 16),
+        AmberButton(
+          label: 'Book $service',
+          onPressed: () => MarketplaceNavigation.openBooking?.call(
+              context, cr.id, cr.displayName,
+              service: service),
+        ),
+      ],
+    ]);
+  }
+
+  Widget _overview(Creator cr) {
+    return FadeSlideIn(
+      child: ListView(padding: const EdgeInsets.all(16), children: [
                 Container(
                   height: 104,
                   decoration: BoxDecoration(
@@ -400,7 +452,7 @@ class CreatorProfilePage extends StatelessWidget {
                           ],
                         ),
                       ),
-                      _FollowButton(creatorId: creatorId),
+                      _FollowButton(creatorId: widget.creatorId),
                     ],
                   ),
                 ),
@@ -434,11 +486,11 @@ class CreatorProfilePage extends StatelessWidget {
                   children: [
                     _Stat(cr.followersText ?? 'n/a', 'Followers'),
                     _Stat(
-                        ratingAvg == null
+                        cr.ratingCount == 0
                             ? 'n/a'
-                            : '★${ratingAvg.toStringAsFixed(1)} · ${rated.length} reviews',
+                            : '★${cr.ratingAvg.toStringAsFixed(1)} · ${cr.ratingCount} reviews',
                         'Rating'),
-                    _Stat('${delivered.length}', 'Bookings done'),
+                    _Stat('${cr.completedCount}', 'Bookings done'),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -447,7 +499,7 @@ class CreatorProfilePage extends StatelessWidget {
                 const SizedBox(height: 8),
                 _VerifiedAnalytics(creator: cr),
                 const SizedBox(height: 16),
-                if (creatorId == 'kya-bro') ...[
+                if (widget.creatorId == 'kya-bro') ...[
                   const Text('Recent viral video',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
@@ -511,7 +563,7 @@ class CreatorProfilePage extends StatelessWidget {
                 const Text('Services and prices',
                     style: TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
-                if (creatorId == 'kya-bro')
+                if (widget.creatorId == 'kya-bro')
                   _KyaBroPlans()
                 else
                   const Card(
@@ -528,11 +580,6 @@ class CreatorProfilePage extends StatelessWidget {
                       ?.call(context, cr.id, cr.displayName),
                 ),
               ]),
-              );
-            },
-          );
-        },
-      ),
     );
   }
 }
@@ -994,62 +1041,35 @@ class RankingPage extends StatefulWidget {
 }
 
 class _RankingPageState extends State<RankingPage> {
-  String _period = 'month'; // month | week | all
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final windowStart = _period == 'month'
-        ? now.subtract(const Duration(days: 30))
-        : _period == 'week'
-            ? now.subtract(const Duration(days: 7))
-            : null;
     return Scaffold(
       appBar: AppBar(title: const Text('Top creators')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         const Text('Public leaderboard',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        const Text('Ranks update live from delivered campaigns in the selected period.',
+        // All-time only: the public aggregates carry no time window, and
+        // campaigns are party-scoped — a stranger must never read other
+        // people's bookings to build a weekly or monthly rank.
+        const Text('All-time ranks from completed bookings and ratings.',
             style: TextStyle(color: MarketplaceTheme.muted)),
         const SizedBox(height: 12),
-        Wrap(spacing: 8, children: [
-          ChoiceChip(
-              label: const Text('This month', softWrap: false),
-              selected: _period == 'month',
-              onSelected: (_) => setState(() => _period = 'month')),
-          ChoiceChip(
-              label: const Text('This week', softWrap: false),
-              selected: _period == 'week',
-              onSelected: (_) => setState(() => _period = 'week')),
-          ChoiceChip(
-              label: const Text('All time', softWrap: false),
-              selected: _period == 'all',
-              onSelected: (_) => setState(() => _period = 'all')),
-        ]),
-        const SizedBox(height: 12),
-        StreamBuilder<List<Campaign>>(
-          stream: MarketplaceService.campaignsStream(),
-          builder: (c, csnap) {
-            final delivered = (csnap.data ?? []).where((cp) {
-              if (!cp.isDelivered) return false;
-              if (windowStart == null) return true;
-              return cp.deliveredAt != null &&
-                  !cp.deliveredAt!.isBefore(windowStart);
-            }).toList();
-            final ranks = rankCreators(delivered);
+        StreamBuilder<List<Creator>>(
+          stream: MarketplaceService.creatorsStream(),
+          builder: (c, crsnap) {
+            final creators = {
+              for (final cr in crsnap.data ?? []) cr.id: cr
+            };
+            final ranks =
+                rankCreatorsFromAggregates(crsnap.data ?? []);
             if (ranks.isEmpty) {
               return const EmptyState(
                 title: 'No rankings yet',
                 body:
-                    'Ranks appear once creators finish paid bookings in this period.',
+                    'Ranks appear once creators finish paid bookings.',
               );
             }
-            return StreamBuilder<List<Creator>>(
-              stream: MarketplaceService.creatorsStream(),
-              builder: (c, crsnap) {
-                final creators = {
-                  for (final cr in crsnap.data ?? []) cr.id: cr
-                };
-                return Column(
+            return Column(
                   children: ranks.asMap().entries.map((e) {
                     final rank = e.key + 1;
                     final r = e.value;
@@ -1112,8 +1132,6 @@ class _RankingPageState extends State<RankingPage> {
                     );
                   }).toList(),
                 );
-              },
-            );
           },
         ),
         const SizedBox(height: 16),
@@ -1124,8 +1142,6 @@ class _RankingPageState extends State<RankingPage> {
             'Finished and delivered campaigns move a creator up.'),
         const _RuleCard('Ratings from real clients',
             'Only clients with a paid booking can rate.'),
-        const _RuleCard('On time delivery helps',
-            'Repeated delays pull the rank down.'),
         const _RuleCard('Featured is separate',
             'Paying for Featured adds a badge on browse. It never changes the rank.'),
       ]),
@@ -1166,19 +1182,32 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   @override
   Widget build(BuildContext context) {
+    // The inbox is scoped to one user: the query filters by the
+    // signed-in uid server-side, and the rules refuse anyone else's
+    // items. Anonymous users have a uid too.
+    final uid = FirebaseAuth.instance.currentUser?.uid;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Notifications'),
         actions: [
           TextButton(
-            onPressed: () =>
-                MarketplaceService.markAllNotificationsRead('client'),
+            onPressed: uid == null
+                ? null
+                : () => MarketplaceService.markAllNotificationsRead(
+                    'client', uid),
             child: const Text('Mark all read'),
           ),
         ],
       ),
-      body: StreamBuilder<List<AppNotification>>(
-        stream: MarketplaceService.notificationsStream('client'),
+      body: uid == null
+          ? const EmptyState(
+              title: 'Sign in to see notifications',
+              body:
+                  'Your booking updates appear here once you are signed in.',
+            )
+          : StreamBuilder<List<AppNotification>>(
+              stream:
+                  MarketplaceService.notificationsStream('client', uid),
         builder: (c, s) {
           final items = s.data ?? [];
           if (items.isEmpty) {

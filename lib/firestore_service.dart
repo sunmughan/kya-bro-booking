@@ -1,15 +1,24 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'models.dart';
+import 'roles.dart';
 
 /// All Firestore access for both apps. Collection layout (see README):
 ///   content/profile            (single doc)
 ///   content/viral              (single doc)
 ///   content/engagement         (single doc)
-///   content/settings           (single doc: nextDayMultiplier)
+///   content/settings           (single doc: nextDayMultiplier, listingFeeInr)
 ///   plans/<planId>             (Weekly, Monthly, Story packs, Video 30/45/60)
-///   slots/<YYYY-MM-DD_HHmm>    (slot ledger: free/held/booked/blocked)
+///   slots/<creatorId>_YYYY-MM-DD_HHmm (per-creator slot ledger)
 ///   blockedDays/<YYYY-MM-DD>   (admin-blocked whole days)
-///   bookings/<autoId>          (status new/confirmed/done)
+///   bookings/<autoId>          (status new/confirmed/done/postponed/rescheduled)
+///   campaigns/<bookingId>      (same id as its booking)
+///   creators/<uid>             (public profile; phone is the public bio
+///     number; WhatsApp + email live in creators/<uid>/private/contact)
+///   config/superAdmins         (uid allowlist; Super Admin = listed uid)
+///   impersonationAudit/<autoId> (Super-Admin impersonation trail)
 ///
 /// [available] is false until Firebase is initialised with real config.
 /// Callers must surface that state honestly; they must not substitute
@@ -17,6 +26,17 @@ import 'models.dart';
 class FirestoreService {
   static bool available = false;
   static FirebaseFirestore get _db => FirebaseFirestore.instance;
+
+  /// Audit hook: when a Super Admin is impersonating, every write below
+  /// is recorded against the impersonated account. Best-effort and
+  /// never blocks the write itself.
+  static void _audit(String action, String detail) {
+    if (ImpersonationService.instance.value == null) return;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    unawaited(ImpersonationService.instance
+        .logAction(adminUid: uid, action: action, detail: detail));
+  }
 
   static Stream<Profile?> profileStream() => _db
       .collection('content')
@@ -56,11 +76,14 @@ class FirestoreService {
       .snapshots()
       .map((s) => s.docs.map((d) => Plan.fromMap(d.id, d.data())).toList());
 
-  static Stream<List<Slot>> slotsForDayStream(DateTime day) {
+  /// Slots for one creator on one day. Single-field queries only, so no
+  /// composite index is needed.
+  static Stream<List<Slot>> slotsForDayStream(String creatorId, DateTime day) {
     final prefix =
         '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
     return _db
         .collection('slots')
+        .where('creatorId', isEqualTo: creatorId)
         .where('date', isEqualTo: prefix)
         .snapshots()
         .map((s) => s.docs.map((d) => Slot.fromMap(d.id, d.data())).toList());
@@ -84,25 +107,67 @@ class FirestoreService {
   /// When [campaignData] is given, the same transaction also creates the
   /// marketplace campaign document with the same id as the booking, so a
   /// booking and its campaign can never exist without each other.
-  static Future<String> bookSlotTransaction({
+  /// URGENT bookings ([urgent] true) pay 3X and may take a slot that is
+  /// already booked: the displaced booking is moved to 'postponed' and
+  /// its client gets an inbox notification, in the same transaction.
+  /// Returns the new booking id plus the displaced booking id, if any.
+  static Future<({String bookingId, String? displacedBookingId})>
+      bookSlotTransaction({
+    required String creatorId,
     required Map<String, dynamic> bookingData,
     required String slotId,
     required Map<String, dynamic> slotData,
     Map<String, dynamic>? campaignData,
+    bool urgent = false,
   }) async {
     final slotRef = _db.collection('slots').doc(slotId);
     final bookingRef = _db.collection('bookings').doc();
     final campaignRef = _db.collection('campaigns').doc(bookingRef.id);
+    String? displacedBookingId;
     await _db.runTransaction((tx) async {
       final snap = await tx.get(slotRef);
       if (snap.exists) {
         final status = (snap.data()?['status'] ?? 'free') as String;
         if (status != 'free') {
-          throw StateError('Slot already booked: $slotId ($status)');
+          if (!urgent) {
+            throw StateError('Slot already booked: $slotId ($status)');
+          }
+          // Urgent booking displaces the current booking: it is moved
+          // to 'postponed' and its client is notified below.
+          final oldId = snap.data()?['bookingId'] as String?;
+          if (oldId != null && oldId.isNotEmpty) {
+            displacedBookingId = oldId;
+            final oldBookingRef = _db.collection('bookings').doc(oldId);
+            final oldBooking = await tx.get(oldBookingRef);
+            if (oldBooking.exists) {
+              tx.update(oldBookingRef, {'status': 'postponed'});
+            }
+            final oldCampaignRef = _db.collection('campaigns').doc(oldId);
+            if ((await tx.get(oldCampaignRef)).exists) {
+              tx.update(oldCampaignRef, {'status': 'postponed'});
+            }
+            final oldClientUid =
+                oldBooking.data()?['clientUid'] as String?;
+            if (oldClientUid != null && oldClientUid.isNotEmpty) {
+              tx.set(_db.collection('notifications').doc(), {
+                'title': 'Booking moved',
+                'body':
+                    'Your booking was moved because an urgent booking took '
+                    'that slot. The creator will confirm a new time.',
+                'screen': 'booking',
+                'refId': oldId,
+                'role': 'client',
+                'uid': oldClientUid,
+                'read': false,
+                'createdAt': FieldValue.serverTimestamp(),
+              });
+            }
+          }
         }
       }
       tx.set(slotRef, {
         ...slotData,
+        'creatorId': creatorId,
         'status': 'booked',
         'bookingId': bookingRef.id,
       });
@@ -121,7 +186,32 @@ class FirestoreService {
         });
       }
     });
-    return bookingRef.id;
+    _audit('book', 'Booking ${bookingRef.id} for $creatorId'
+        '${urgent ? ' (urgent, 3X)' : ''}');
+    return (bookingId: bookingRef.id, displacedBookingId: displacedBookingId);
+  }
+
+  /// Moves a booking to 'postponed' or 'rescheduled' and frees its slot
+  /// in the same transaction, so the hour becomes bookable again.
+  static Future<void> postponeBooking(
+      String bookingId, String slotId, String status) async {
+    assert(status == 'postponed' || status == 'rescheduled');
+    final bookingRef = _db.collection('bookings').doc(bookingId);
+    final slotRef = _db.collection('slots').doc(slotId);
+    final campaignRef = _db.collection('campaigns').doc(bookingId);
+    await _db.runTransaction((tx) async {
+      tx.update(bookingRef, {'status': status});
+      if ((await tx.get(campaignRef)).exists) {
+        tx.update(campaignRef, {'status': status});
+      }
+      if ((await tx.get(slotRef)).exists) {
+        tx.update(slotRef, {
+          'status': 'free',
+          'bookingId': FieldValue.delete(),
+        });
+      }
+    });
+    _audit('booking_$status', 'Booking $bookingId -> $status; slot freed.');
   }
 
   // ---- Admin writes (admin app only) ----
@@ -149,8 +239,10 @@ class FirestoreService {
       .set({'reason': reason, 'blockedAt': FieldValue.serverTimestamp()});
   static Future<void> unblockDay(String date) =>
       _db.collection('blockedDays').doc(date).delete();
-  static Future<void> setBookingStatus(String id, String status) =>
-      _db.collection('bookings').doc(id).update({'status': status});
+  static Future<void> setBookingStatus(String id, String status) async {
+    await _db.collection('bookings').doc(id).update({'status': status});
+    _audit('booking_status', 'Booking $id -> $status.');
+  }
 
   /// Writes the owner-editable starter content (identity only).
   /// Followers, phone, email, engagement numbers and prices are
@@ -225,6 +317,7 @@ class FirestoreService {
     await _db.collection('bookings').doc(id).update({'paymentStatus': status});
     await _db.collection('campaigns').doc(id).update(
         {'paymentStatus': status}).catchError((_) {});
+    _audit('payment_status', 'Booking $id payment -> $status.');
   }
 
   static Future<void> saveBookingPaymentDetails(
@@ -237,14 +330,17 @@ class FirestoreService {
           .doc(id)
           .update({'paymentStatus': status}).catchError((_) {});
     }
+    _audit('payment_details', 'Booking $id payment details saved.');
   }
 
   /// UPI attempt state (initiated / returned / awaitingConfirmation /
   /// failed). This is the attempt state only: it never flips
   /// paymentStatus to paid. Only a creator confirmation (admin app) or a
   /// server-verified Razorpay payment does that.
-  static Future<void> setBookingUpiStatus(String id, String status) =>
-      _db.collection('bookings').doc(id).update({'upiStatus': status});
+  static Future<void> setBookingUpiStatus(String id, String status) async {
+    await _db.collection('bookings').doc(id).update({'upiStatus': status});
+    _audit('upi_status', 'Booking $id UPI -> $status.');
+  }
 
   static Stream<Map<String, dynamic>?> bookingDocStream(String id) => _db
       .collection('bookings')
@@ -317,7 +413,48 @@ class FirestoreService {
         }
       }
     });
+    _audit('save_creator', 'Creator profile saved for $uid (@$username).');
   }
+
+  /// Private contact (WhatsApp + email) for a creator. Lives under
+  /// `creators/<uid>/private/contact`, readable only by the owner and
+  /// the Super Admin — never in the public profile document.
+  static Future<void> saveCreatorPrivateContact(
+          String uid, Map<String, dynamic> data) =>
+      _db
+          .collection('creators')
+          .doc(uid)
+          .collection('private')
+          .doc('contact')
+          .set(data, SetOptions(merge: true));
+
+  static Stream<Map<String, dynamic>?> creatorPrivateContactStream(
+          String uid) =>
+      _db
+          .collection('creators')
+          .doc(uid)
+          .collection('private')
+          .doc('contact')
+          .snapshots()
+          .map((d) => d.data());
+
+  static Future<Map<String, dynamic>?> creatorPrivateContactOnce(
+          String uid) async =>
+      (await _db
+              .collection('creators')
+              .doc(uid)
+              .collection('private')
+              .doc('contact')
+              .get())
+          .data();
+
+  /// The public user's own bookings (bookings they made). Single-field
+  /// query only, sorted client-side, so no composite index is needed.
+  static Stream<List<Booking>> clientBookingsStream(String uid) => _db
+      .collection('bookings')
+      .where('clientUid', isEqualTo: uid)
+      .snapshots()
+      .map((s) => s.docs.map((d) => Booking.fromMap(d.id, d.data())).toList());
 
   /// The creator's own bookings, from the SAME bookings collection the
   /// public booking flow writes — no second store. Single-field query
@@ -331,6 +468,11 @@ class FirestoreService {
   /// Merges verified-analytics fields onto the creator document. Called
   /// after a live Instagram / YouTube fetch, never with typed numbers.
   static Future<void> saveCreatorAnalytics(
-          String uid, Map<String, dynamic> fields) =>
-      _db.collection('creators').doc(uid).set(fields, SetOptions(merge: true));
+      String uid, Map<String, dynamic> fields) async {
+    await _db
+        .collection('creators')
+        .doc(uid)
+        .set(fields, SetOptions(merge: true));
+    _audit('save_analytics', 'Analytics saved for creator $uid.');
+  }
 }

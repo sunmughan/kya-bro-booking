@@ -7,10 +7,11 @@ name: Android build
 # Razorpay key ID is NOT baked in from this file: the booking app reads it
 # from Firebase at runtime (admin Payments tab). The optional
 # RAZORPAY_KEY_ID GitHub secret below is only a build-time fallback for
-# builds made before the admin entry exists. GitHub masks secret values in
-# logs. Firebase options likewise come from --dart-define only if the owner
-# sets those secrets; otherwise the app shows its honest not-connected
-# banner until Firebase is configured (see README).
+# when the owner has not set the key in the admin Payments tab yet.
+# GitHub masks secret values in logs. Firebase options likewise come
+# from --dart-define only if the owner sets those secrets; otherwise the
+# app shows its honest not-connected banner until Firebase is configured
+# (see README).
 on:
   push:
     branches: [main]
@@ -50,18 +51,17 @@ jobs:
           echo "DEFINE=$DEFINE" >> "$GITHUB_ENV"
       - run: flutter build apk --release $DEFINE
       - run: flutter build appbundle --release
+      # ONE app, ONE APK: the single app holds all three roles (Public,
+      # Creator, Super Admin). The old separate admin APK build
+      # (lib/main_admin.dart) is gone.
       - run: |
-          cp build/app/outputs/flutter-apk/app-release.apk /tmp/kya-bro-public.apk
-          cp build/app/outputs/bundle/release/app-release.aab /tmp/kya-bro-public.aab
-      - run: flutter build apk --release -t lib/main_admin.dart $DEFINE
-      - run: |
-          cp build/app/outputs/flutter-apk/app-release.apk /tmp/kya-bro-admin.apk
-          ls -lh /tmp/kya-bro-*.apk /tmp/kya-bro-*.aab
-          sha256sum /tmp/kya-bro-*.apk /tmp/kya-bro-*.aab
+          cp build/app/outputs/flutter-apk/app-release.apk /tmp/kya-bro.apk
+          cp build/app/outputs/bundle/release/app-release.aab /tmp/kya-bro.aab
+          ls -lh /tmp/kya-bro.apk /tmp/kya-bro.aab
+          sha256sum /tmp/kya-bro.apk /tmp/kya-bro.aab
       - uses: actions/upload-artifact@v4
         with:
           name: kya-bro-android
           path: |
-            /tmp/kya-bro-public.apk
-            /tmp/kya-bro-admin.apk
-            /tmp/kya-bro-public.aab
+            /tmp/kya-bro.apk
+            /tmp/kya-bro.aab

@@ -1,12 +1,64 @@
 # हमर Creators
 
 Book Himanshu Sarwa ("Kya Bro", @_kya_bro_, Durg-Bhilai) to make a video.
-One Flutter codebase, two apps:
+ONE single app, one APK, one package (`tech.codeair.kya_bro_booking`),
+one entry point (`lib/main.dart`) — it holds all three roles: Public,
+Creator, and Super Admin (owner only). The old separate admin APK
+(`lib/main_admin.dart`) is gone; its nine sections live in the Admin tab
+of this same app (see below).
 
 | App | Entry point | Build |
 |---|---|---|
-| Public booking app | `lib/main.dart` | `flutter build apk` / `flutter build appbundle` |
-| Admin app (owner only) | `lib/main_admin.dart` | `flutter build apk -t lib/main_admin.dart` |
+| हमर Creators (all roles) | `lib/main.dart` | `flutter build apk` / `flutter build appbundle` |
+
+## One app, three roles — RBAC + impersonation
+
+- **Public (default):** browse creators, view public profiles with
+  verified analytics, book slots, pay, chat. No login needed to browse
+  or view a booking.
+- **Creator:** register, verify (email / Google / Facebook), manage own
+  profile, connect Instagram / Facebook / YouTube, own bookings +
+  growth analytics in the dashboard, chat. A creator adds their OWN
+  UPI ID in their profile (registration + profile edit, validated);
+  booking payments go directly to that UPI, never through the platform.
+- **Super Admin (owner only):** all nine admin sections plus everything
+  creators and public can do. Super Admin = the uid listed in the
+  `config/superAdmins` Firestore doc (created once by the owner in the
+  Firebase console). It is NEVER a client-settable field on a user doc.
+- **Enforced server-side in `firestore.rules` (role + ownership), never
+  by hiding buttons:** a creator cannot read or write another creator's
+  doc or bookings even by hand-crafting requests; a public user cannot
+  reach admin collections; private contact (WhatsApp, email) lives in
+  `creators/<uid>/private/contact`, readable only by the owner and the
+  Super Admin. Each user sees only their own data.
+- **Impersonation (Super Admin only):** \"View as this user\" on any
+  creator or public account (Bookings and Creators tabs) opens that
+  account exactly as that role sees it, with a red banner (\"Viewing as
+  X — every action is audited\") and an Exit back to the Admin tab.
+  Every impersonation start/end and every action taken while
+  impersonating is written to the `impersonationAudit` collection
+  (who, whom, when, what). No tokens or credentials ever change hands.
+- **Creator daily schedule + daily log:** the dashboard shows today —
+  who booked, for what (Ads / Shoots / Videos — the creator sets their
+  own services, kept simple), which hours are booked with whom. While
+  the creator is out on a shoot, that time cannot be booked by anyone
+  else; after they return, other hours are bookable. The daily log
+  lists every booking of the day with its status: payment done or
+  pending, shoot done or not, postponed or moved ahead.
+- **Per-creator slots:** slot documents are scoped per creator
+  (`<creatorId>_YYYY-MM-DD_HHmm`), so one creator's booking never
+  blocks another creator's same hour.
+- **Urgent booking:** a public user can take an already-booked slot as
+  an urgent booking at 3X the base price; the existing booking moves
+  to postponed and its client is notified.
+- **UPI honesty:** a UPI intent deep link (`upi://pay`) has NO webhook,
+  so payment success/failure cannot be captured by webhook on a
+  direct UPI payment. The app watches the return to the app (marks
+  `upiStatus: returned`) and the CREATOR confirms receipt — that
+  confirmation is the only thing that flips a booking to paid. True
+  webhook-confirmed payments would need Razorpay UPI (money lands in
+  the platform account first, then a Route transfer to the creator);
+  that switch is NOT made silently — it is the owner's call.
 
 Stack: Flutter 3.35.4 (stable), Dart 3.9, Firebase (`firebase_core` +
 `cloud_firestore`), Razorpay (`razorpay_flutter`), device calendar
@@ -31,10 +83,12 @@ No preview banner, no AI badge, no AI-made marking anywhere in the app.
    picker, delivery-needed-by picker, transparent price breakdown.
 5. **Confirmation summary** — booking id, all booking fields, urgency
    tier + multiplier + formula, base/total (or TBD), payment status,
-   "Pay now (Razorpay)" and "Add to my phone calendar" buttons, and the
+   "Pay via UPI" (direct to the creator's UPI ID, QR + UPI app deep
+   link; when the creator has not set a UPI ID, "Pay now (Razorpay)"
+   instead) and "Add to my phone calendar" buttons, and the
    email note below.
 
-## What was built — admin app (tabs)
+## What was built — Super Admin section (Admin tab, owner only)
 
 - **Dashboard** — week/month booking counts, pending/confirmed/done
   counts, "Load starter profile content" (identity/contact only).
@@ -42,17 +96,23 @@ No preview banner, no AI badge, no AI-made marking anywhere in the app.
   packs, Video 30/45/60); price left empty = TBD in the public app; the
   next-day urgency multiplier setting (owner sets 1.25–1.30, default
   1.25; values outside the range are rejected in the UI and clamped in
-  code).
+  code). **Profile-listing fee:** the owner sets the fee in INR here
+  (0 = no fee); creators pay it once via Razorpay to the platform
+  account and their listing is marked paid only after server-side
+  signature verification (see "Razorpay" below).
 - **Payments** — Razorpay setup: enter the Key ID here and it is saved
   into Firebase (`content/settings`); the booking app reads it from
   Firebase at runtime. The secret is never entered here (see "Razorpay"
   below). Per-booking payment list with Mark paid / Mark failed.
 - **Bookings** — list with detail dialog; Confirm / Done / back-to-New,
-  plus Mark paid / Mark failed for payments.
+  plus Mark paid / Mark failed for payments. Postpone / Move to another
+  time frees the slot. "View as client" opens the client's bookings
+  exactly as the client sees them (impersonation, audited).
 - **Content** — profile text, viral pick + viral videos list, week/month
   engagement numbers, and real-time stats refresh (Instagram live fetch
   or manual owner entry, always labelled by source).
-- **Slots** — pick a day, block/unblock the whole day, free/block a slot.
+- **Slots** — pick a creator, pick a day, block/unblock the whole day,
+  free/block a slot. Slots are per-creator (see above).
 - **SMTP** — SMTP configuration screen (account sunmughan@gmail.com):
   host, port, user, sender, owner email, test recipient. The password
   field is used only for the test send tapped right after typing it and
@@ -62,11 +122,15 @@ No preview banner, no AI badge, no AI-made marking anywhere in the app.
   deliverables checklist, chat thread, mark delivered, post a new
   delivery date after a delay, rate the client view.
 - **Creators** — creator documents (identity, UPI, payout, engagement),
-  seed Kya Bro, Featured plans and purchases.
+  seed Kya Bro, Featured plans and purchases. "View as <name>" opens
+  the creator's dashboard exactly as the creator sees it
+  (impersonation, audited). Listing-fee paid / unpaid can be set here
+  manually by the owner.
 
 ## Marketplace (multi-creator)
 
-The public app is a 4-tab shell: Browse, Campaigns, Chat, More.
+The app is a 4-tab shell: Browse, Campaigns, Chat, More — plus a 5th
+Admin tab visible only to the Super Admin.
 
 - **Browse creators** — search, category chips, ranked list, Featured
   cards first with the badge. Creators come from Firestore only; an
@@ -84,11 +148,11 @@ The public app is a 4-tab shell: Browse, Campaigns, Chat, More.
   app by deep link. Honest limit: plain UPI has no webhook, so there
   is no automatic success/failure signal. Status is initiated, then
   returned (user came back, result unknown), then awaiting creator
-  confirmation. Only the creator confirming receipt in the admin app
-  (Payments tab, UPI receipts) flips the booking to paid. Razorpay
-  stays the verified-status path: only a server-verified signature
-  flips a booking to paid automatically. A UPI payment is never shown
-  as successful until the creator confirms it.
+  confirmation. Only the creator confirming receipt in their dashboard
+  (or the owner marking it paid in the Admin tab) flips the booking to
+  paid. Razorpay stays the verified-status path: only a server-verified
+  signature flips a booking to paid automatically. A UPI payment is
+  never shown as successful until the creator confirms it.
 - **Campaigns** — all client projects with status chips (In progress,
   Waiting on creator, Waiting on client, Delivered, Delayed). Display
   status is computed: anything past its delivery time that is not
@@ -224,15 +288,25 @@ unset, the multiplier and formula are shown and the total reads
 make the math look complete. Logic lives in `lib/urgency.dart` and is
 unit-tested in `test/urgency_test.dart` (6 tests, all passing).
 
+Separate from the delivery tiers above: an **urgent booking** is when
+a public user takes a slot that is already booked. It costs **3X the
+base price** (`urgentMultiplier = 3.0`, `test/roles_test.dart`), the
+existing booking moves to postponed, and the displaced client is
+notified. A booked slot the booker does NOT mark urgent stays blocked
+("already booked").
+
 ## Razorpay — full flow, key ID from Firebase, secret server-side only
 
 Flow: booker taps "Pay now" -> the app asks the `createRazorpayOrder`
-Cloud Function for a server-side order -> checkout opens with that
+Worker endpoint for a server-side order -> checkout opens with that
 order id -> on success the app asks the `verifyRazorpayPayment`
-function to verify the signature -> only a server-verified payment
+endpoint to verify the signature -> only a server-verified payment
 flips `paymentStatus` to `paid`; a failed verification flips it to
 `failed`; a dismissed checkout stays `pending_payment` so the booker
-can retry. A payment is never marked paid from the client alone.
+can retry. A payment is never marked paid from the client alone. The
+Cloudflare Worker (`worker/`, free tier) is the live server path; the
+Cloud Functions callables in `functions/index.js` are the dormant
+mirror for the same checks.
 
 Key storage, exactly as the owner confirmed it:
 
@@ -240,10 +314,22 @@ Key storage, exactly as the owner confirmed it:
   `content/settings` Firestore document, and read by the booking app
   from Firebase at runtime. No rebuild is needed after changing it.
   The Key ID is a publishable checkout identifier, not a secret.
-- **Secret:** NEVER in the repo, NEVER in Firestore, NEVER in either
-  app. It lives only as a Cloud Functions secret, used server-side for
-  order creation and signature verification:
+- **Secret:** NEVER in the repo, NEVER in Firestore, NEVER in the app. It lives only as the `RAZORPAY_SECRET` Worker secret (and, for
+  the dormant functions mirror, as a Cloud Functions secret), used
+  server-side for order creation and signature verification:
   `firebase functions:secrets:set RAZORPAY_SECRET`, then deploy.
+  **If the secret is not set, the listing fee and Featured orders
+  fail with a clear "not configured" error — the secret is never
+  invented or faked.**
+- **Profile-listing fee:** the owner sets the fee (INR) in the admin
+  Plans tab (`content/settings.listingFeeInr`, 0 = no fee). The creator
+  pays it once from their dashboard: the app asks the Worker
+  `createListingFeeOrder` (fee read server-side from settings, never
+  from the client) -> Razorpay checkout to the platform account ->
+  `verifyListingFeePayment` checks the HMAC signature server-side ->
+  only then `creators/<uid>.listingPaid = true` and a receipt is
+  written to `listingFees`. The rules forbid the client from writing
+  `listingPaid` itself.
 - **Fallback:** if Cloud Functions are not deployed yet, checkout opens
   directly with the Firebase key ID (or the build-time
   `--dart-define=RAZORPAY_KEY_ID=...` fallback) and the booking stays
@@ -538,7 +624,7 @@ layout above, `firestore.rules`, `firestore.indexes.json`,
    `firebase deploy --only firestore`.
 3. Run `flutterfire configure` (or copy the real values) and pass them
    as `--dart-define` values, or replace the placeholder
-   `FirebaseOptions` in `lib/main.dart` / `lib/main_admin.dart` with
+   `FirebaseOptions` in `lib/main.dart` with
    the generated `firebase_options.dart`. Do NOT commit real keys to
    this public repo — use `--dart-define` at build time. CI does the
    same from GitHub secrets (see "Android build" / workflows):
@@ -555,9 +641,11 @@ layout above, `firestore.rules`, `firestore.indexes.json`,
    "Connect Instagram" above). The functions also include the
    marketplace triggers: `onNotificationCreated` (FCM push),
    `createFeaturedOrder` / `verifyFeaturedPayment` (Featured purchase),
-   `checkCampaignDelays` (hourly delay alerts + reminders), and the
-   booking notification writes in `onBookingCreated`.
-5. In the admin app, tap "Load starter profile content", then fill
+   `verifyListingFeePayment` (listing-fee verify mirror — the app calls
+   the Worker today), `checkCampaignDelays` (hourly delay alerts +
+   reminders), and the booking notification writes in
+   `onBookingCreated`.
+5. In the admin section, tap "Load starter profile content", then fill
    engagement numbers and plan prices; enter the Razorpay Key ID in
    the Payments tab; fill the SMTP screen (account
    sunmughan@gmail.com) and send a test mail. The public app then
@@ -573,24 +661,25 @@ Live Firestore reads/writes cannot work before that step — that is the
 one part of "fully functional" that is blocked on the console step,
 and it is stated here plainly rather than claimed as working.
 
-Security note: `firestore.rules` as shipped allows public reads and
-booking creation (needed for a public booking app) and writes to
-content/plans/slots/bookings. Before any wide public distribution,
-enable Firebase Auth for the admin app and tighten the rules so only
-an authenticated owner can write content/plans/slots and change
-booking status; the commented authenticated variant is in the rules
-file. The admin APK is distributed to the owner only, not published.
+Security note: `firestore.rules` enforces roles server-side — Super
+Admin is the `config/superAdmins` allowlist doc only; creators see
+only their own docs and bookings; public users cannot reach admin
+collections; `listingPaid`, rating aggregates and Featured state are
+server-written only. Create the `config/superAdmins` doc in the
+Firebase console with the owner's uid before distributing the app,
+or nobody can open the Admin tab. The Admin tab is the Super Admin
+section of the same app — there is no separate admin APK to
+distribute.
 
 ## iOS build code (CI macOS runner — unsigned .app, NOT a signed IPA)
 
-`.github/workflows/ios.yml` builds both apps on `macos-latest` with
+`.github/workflows/ios.yml` builds the single app on `macos-latest` with
 `flutter build ios --release --no-codesign` and uploads the unsigned
-`.app` bundles as artifacts. An unsigned .app is NOT installable on a
+`.app` bundle as an artifact. An unsigned .app is NOT installable on a
 real device as-is. To distribute:
 
 1. On a Mac with Xcode: `cd kya-bro-booking && flutter build ipa`
-   (public app) and `flutter build ipa -t lib/main_admin.dart`
-   (admin app). Create the iOS app in Firebase first (step 1 above)
+   (the single app). Create the iOS app in Firebase first (step 1 above)
    and add the real `GoogleService-Info.plist`.
 2. EventKit permission keys are already in `ios/Runner/Info.plist`:
    `NSCalendarsUsageDescription` and
@@ -605,10 +694,9 @@ real device as-is. To distribute:
 
 ```
 export JAVA_HOME=~/workspace/tools/jdk17 ANDROID_HOME=~/workspace/android-sdk
-flutter build apk            # public app, lib/main.dart
-flutter build apk -t lib/main_admin.dart   # admin app
+flutter build apk            # the single app, lib/main.dart
 flutter build appbundle      # AAB, if needed for Play
-flutter test                 # urgency + tier tests
+flutter test                 # urgency + tier + roles tests
 ```
 
 ## Placeholders — complete list (nothing else is placeholder)

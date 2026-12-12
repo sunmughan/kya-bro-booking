@@ -9,6 +9,10 @@
 //                -> admin-set value inside 1.25x..1.30x (default 1.25x)
 //   4. otherwise  -> 1.0x  (normal, covers 2+ calendar days out)
 
+/// Urgent bookings pay 3X the base price and may take a slot that is
+/// already booked (the displaced booking is moved to 'postponed').
+const double urgentMultiplier = 3.0;
+
 class UrgencyResult {
   final String tierName;
   final double multiplier;

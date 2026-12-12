@@ -11,6 +11,7 @@
 //   payment state (initiated / returned / awaiting creator confirmation /
 //   paid / failed). It never shows a success the backend did not confirm.
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'marketplace.dart';
@@ -33,8 +34,15 @@ class _CampaignsPageState extends State<CampaignsPage> {
   String _filter = 'All'; // All | Active | Delivered | Delayed
   @override
   Widget build(BuildContext context) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      return const Center(
+          child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('Sign in to see your campaigns.')));
+    }
     return StreamBuilder<List<Campaign>>(
-      stream: MarketplaceService.campaignsStream(),
+      stream: MarketplaceService.campaignsForUserStream(uid),
       builder: (c, s) {
         final now = DateTime.now();
         final all = s.data ?? [];
@@ -430,8 +438,15 @@ class _ChatListPageState extends State<ChatListPage> {
   final _search = TextEditingController();
   @override
   Widget build(BuildContext context) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      return const Center(
+          child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('Sign in to see your chats.')));
+    }
     return StreamBuilder<List<Campaign>>(
-      stream: MarketplaceService.campaignsStream(),
+      stream: MarketplaceService.campaignsForUserStream(uid),
       builder: (c, s) {
         final all = s.data ?? [];
         final filtered = all.where((cp) {
@@ -570,15 +585,25 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       );
       // Notify the other side's inbox. Push delivery itself comes from
       // the onNotificationCreated trigger once functions are deployed.
-      await MarketplaceService.writeNotification(
-        title: widget.sender == 'client'
-            ? 'New message from client'
-            : 'New message from creator',
-        body: text.length > 80 ? '${text.substring(0, 80)}…' : text,
-        screen: 'chat',
-        refId: widget.campaignId,
-        role: widget.sender == 'client' ? 'creator' : 'client',
-      );
+      // The recipient uid comes from the campaign (the other party);
+      // without it the inbox item cannot be addressed, so it is skipped.
+      final campaign =
+          await MarketplaceService.campaignOnce(widget.campaignId);
+      final otherUid = widget.sender == 'client'
+          ? campaign?.creatorId
+          : campaign?.clientUid;
+      if (otherUid != null && otherUid.isNotEmpty) {
+        await MarketplaceService.writeNotification(
+          title: widget.sender == 'client'
+              ? 'New message from client'
+              : 'New message from creator',
+          body: text.length > 80 ? '${text.substring(0, 80)}…' : text,
+          screen: 'chat',
+          refId: widget.campaignId,
+          role: widget.sender == 'client' ? 'creator' : 'client',
+          uid: otherUid,
+        );
+      }
       _text.clear();
       _scrollToBottom();
     } catch (e) {

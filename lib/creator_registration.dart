@@ -20,7 +20,10 @@ import 'creator_logic.dart';
 import 'firestore_service.dart';
 import 'functions_service.dart';
 import 'marketplace_models.dart';
+import 'marketplace_service.dart';
 import 'models.dart';
+import 'payment_service.dart';
+import 'upi_service.dart';
 import 'youtube_service.dart';
 
 /// Entry point: signed-in creator without a profile -> registration
@@ -422,12 +425,17 @@ class CreatorRegistrationForm extends StatefulWidget {
   final Creator? existing;
   final String? prefillName;
   final YoutubeChannelStats? pendingYoutube;
+  // Private contact (WhatsApp + email) from creators/<uid>/private/
+  // contact. Only the owner + Super Admin can read it, so it is passed
+  // in rather than read from the public creator doc.
+  final Map<String, dynamic>? privateContact;
   const CreatorRegistrationForm({
     super.key,
     required this.uid,
     this.existing,
     this.prefillName,
     this.pendingYoutube,
+    this.privateContact,
   });
   @override
   State<CreatorRegistrationForm> createState() =>
@@ -439,6 +447,7 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
   late final TextEditingController _username;
   late final TextEditingController _mobile;
   late final TextEditingController _whatsapp;
+  late final TextEditingController _upi;
   late final TextEditingController _instagram;
   late final TextEditingController _youtube;
   late final TextEditingController _facebook;
@@ -448,6 +457,9 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
   late final TextEditingController _category;
   late final TextEditingController _viewsFree;
   String? _selectedPreset;
+  // Services the creator offers. Empty in the stored doc means "not set
+  // yet", which the public profile treats as all three.
+  late final Set<String> _services;
   bool _busy = false;
   String? _error;
 
@@ -460,7 +472,13 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
     );
     _username = TextEditingController(text: e?.username ?? '');
     _mobile = TextEditingController(text: e?.phone ?? '');
-    _whatsapp = TextEditingController(text: e?.whatsapp ?? '');
+    _whatsapp = TextEditingController(
+      text: (widget.privateContact?['whatsapp'] as String?) ?? '',
+    );
+    _upi = TextEditingController(text: e?.upiId ?? '');
+    _services = (e == null || e.services.isEmpty)
+        ? Set.of(creatorServiceOptions)
+        : Set.of(e.services);
     _instagram = TextEditingController(
       text: (e?.instagramUsername ?? e?.handle ?? '').replaceAll('@', ''),
     );
@@ -485,6 +503,7 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
       _username,
       _mobile,
       _whatsapp,
+      _upi,
       _instagram,
       _youtube,
       _facebook,
@@ -529,6 +548,12 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
           'Enter your mobile number with country code, e.g. +919876543210.');
       return;
     }
+    final upi = _upi.text.trim();
+    if (upi.isNotEmpty && !isValidUpiId(upi)) {
+      setState(() => _error =
+          'UPI ID looks wrong. It should read like name@bank.');
+      return;
+    }
     final freeViews = parseViewsInput(_viewsFree.text);
     final presetViews = _selectedPreset == null
         ? null
@@ -554,14 +579,14 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
         'city': _city.text.trim(),
         'category': _category.text.trim(),
         'phone': mobile,
-        'whatsapp': _whatsapp.text.trim(),
+        'upiId': upi.isEmpty ? null : upi,
+        'services': _services.toList(),
         'instagramHandle': instagramHandle,
         'instagramUsername': instagramHandle,
         'youtube': _youtube.text.trim(),
         'facebook': _facebook.text.trim(),
         'otherSocial': _otherSocial.text.trim(),
         'portfolioUrl': _portfolio.text.trim(),
-        'email': user.email,
         'phoneVerified': phoneVerified,
         'emailVerified': user.emailVerified,
         'selfReportedMonthViews': selfViews,
@@ -580,6 +605,12 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
         data: data,
         previousUsername: widget.existing?.username,
       );
+      // WhatsApp + email are private: they live in the owner-only
+      // subcollection, never in the public creator doc.
+      await FirestoreService.saveCreatorPrivateContact(widget.uid, {
+        'whatsapp': _whatsapp.text.trim(),
+        'email': user.email,
+      });
       if (!mounted) return;
       setState(() => _busy = false);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -667,6 +698,33 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
           hint: 'leave blank to use your mobile number',
           keyboard: TextInputType.phone,
         ),
+        _field(
+          _upi,
+          'Your UPI ID',
+          hint: 'name@bank — booking payments go directly to this UPI',
+        ),
+        const SizedBox(height: 4),
+        const Text('Services you offer',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          children: creatorServiceOptions.map((s) {
+            final on = _services.contains(s);
+            return FilterChip(
+              label: Text(s),
+              selected: on,
+              onSelected: (_) => setState(() {
+                if (on) {
+                  _services.remove(s);
+                } else {
+                  _services.add(s);
+                }
+              }),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
         _field(_instagram, 'Instagram handle', hint: 'username, without @'),
         _field(_youtube, 'YouTube', hint: 'channel link or handle'),
         _field(_facebook, 'Facebook', hint: 'profile or page link'),
@@ -736,10 +794,124 @@ class CreatorDashboardPage extends StatefulWidget {
 
 class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
   bool _busy = false;
+  final PaymentService _payment = PaymentService();
+
+  @override
+  void initState() {
+    super.initState();
+    _payment.init();
+  }
+
+  @override
+  void dispose() {
+    _payment.dispose();
+    super.dispose();
+  }
 
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  /// Listing fee via Razorpay to the platform account. The order and the
+  /// verification both run server-side (Worker); only a verified payment
+  /// marks the listing paid.
+  Future<void> _payListingFee(int fee) async {
+    if (fee <= 0) return;
+    setState(() => _busy = true);
+    try {
+      final order = await FunctionsService.createListingFeeOrder(
+          creatorId: widget.uid);
+      final orderId = order['orderId'] as String?;
+      final keyId = order['keyId'] as String?;
+      if (orderId == null || keyId == null) {
+        throw Exception(
+            'Server did not return an order. ${order['message'] ?? ''}');
+      }
+      _payment.onSuccess = (pid, oid, sig) async {
+        try {
+          final v = await FunctionsService.verifyListingFeePayment(
+            creatorId: widget.uid,
+            paymentId: pid,
+            orderId: oid,
+            signature: sig,
+          );
+          _snack(v['verified'] == true
+              ? 'Listing fee paid. Your profile is listed.'
+              : 'Payment could not be verified. Listing not marked paid.');
+        } catch (e) {
+          _snack('Verification pending: $e');
+        } finally {
+          if (mounted) setState(() => _busy = false);
+        }
+      };
+      _payment.onFailure = (m) {
+        _snack('Payment: $m');
+        if (mounted) setState(() => _busy = false);
+      };
+      final opened = _payment.openCheckoutWithOrder(
+        keyId: keyId,
+        orderId: orderId,
+        amountInr: fee.toDouble(),
+        bookingId: 'listing_${widget.uid}',
+        name: widget.creator.displayName,
+      );
+      if (!opened) {
+        _snack('Checkout could not open.');
+        if (mounted) setState(() => _busy = false);
+      }
+    } catch (e) {
+      _snack('Listing fee failed: $e');
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Booking status change from the creator side. Postponed /
+  /// rescheduled free the slot again. Both sides get an inbox item.
+  Future<void> _setBookingStatus(Booking b, String status) async {
+    setState(() => _busy = true);
+    try {
+      if (status == 'postponed' || status == 'rescheduled') {
+        await FirestoreService.postponeBooking(b.id, b.slotId, status);
+      } else {
+        await FirestoreService.setBookingStatus(b.id, status);
+      }
+      await MarketplaceService.notifyBookingChange(
+        bookingId: b.id,
+        creatorUid: widget.uid,
+        clientUid: b.clientUid,
+        title: 'Booking $status',
+        body: '${b.name} — ${b.slotDate} ${b.slotStart} is now $status.',
+      );
+      _snack('Booking $status.');
+    } catch (e) {
+      _snack('Update failed: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// The creator confirms a UPI payment arrived. A UPI intent has no
+  /// webhook, so this confirmation is the only thing that flips a
+  /// booking to paid — the app return alone never does.
+  Future<void> _confirmPayment(Booking b) async {
+    setState(() => _busy = true);
+    try {
+      await FirestoreService.setBookingPaymentStatus(b.id, 'paid');
+      await MarketplaceService.notifyBookingChange(
+        bookingId: b.id,
+        creatorUid: widget.uid,
+        clientUid: b.clientUid,
+        title: 'Payment received',
+        body:
+            '${b.name} — ${b.slotDate} ${b.slotStart} payment confirmed by the creator.',
+      );
+      _snack('Payment confirmed.');
+    } catch (e) {
+      _snack('Update failed: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _connectInstagram() async {
@@ -1033,21 +1205,64 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
         Row(children: [
           Expanded(
             child: OutlinedButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => Scaffold(
-                    appBar: AppBar(title: const Text('Edit profile')),
-                    body: CreatorRegistrationForm(
-                      uid: widget.uid,
-                      existing: cr,
+              onPressed: () async {
+                final contact =
+                    await FirestoreService.creatorPrivateContactOnce(
+                        widget.uid);
+                if (!context.mounted) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: const Text('Edit profile')),
+                      body: CreatorRegistrationForm(
+                        uid: widget.uid,
+                        existing: cr,
+                        privateContact: contact,
+                      ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
               child: const Text('Edit profile'),
             ),
           ),
         ]),
+        const SizedBox(height: 12),
+        StreamBuilder<AppSettings>(
+          stream: FirestoreService.settingsStream(),
+          builder: (c, snap) {
+            final fee = snap.data?.listingFeeInr ?? 0;
+            if (cr.listingPaid) {
+              return const Card(
+                child: ListTile(
+                  title: Text('Listing fee: paid'),
+                  subtitle:
+                      Text('Your profile listing fee is paid.'),
+                ),
+              );
+            }
+            if (fee <= 0) {
+              return const Card(
+                child: ListTile(
+                  title: Text('Listing fee: none set'),
+                  subtitle: Text(
+                      'The owner has not set a profile-listing fee.'),
+                ),
+              );
+            }
+            return Card(
+              child: ListTile(
+                title: Text('Listing fee: ₹$fee'),
+                subtitle: const Text(
+                    'Pay once via Razorpay to the platform account to list your profile.'),
+                trailing: FilledButton(
+                  onPressed: _busy ? null : () => _payListingFee(fee),
+                  child: const Text('Pay fee'),
+                ),
+              ),
+            );
+          },
+        ),
         if (!cr.emailVerified) ...[
           const SizedBox(height: 8),
           Row(children: [
@@ -1260,9 +1475,18 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
                 ),
               );
             }
+            final now = DateTime.now();
+            final todayKey =
+                '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+            final todays = (snap.data ?? [])
+                .where((b) => b.slotDate == todayKey)
+                .toList()
+              ..sort((a, b) => a.slotStart.compareTo(b.slotStart));
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                _todayCard(todays),
+                const SizedBox(height: 12),
                 const Text('Upcoming',
                     style: TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
@@ -1290,13 +1514,101 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
     );
   }
 
+  /// Today's schedule + daily log: which hours are booked with whom,
+  /// for what, and each booking's status — payment done or pending,
+  /// shoot done or not, postponed or moved. While the creator is out
+  /// on a shoot that hour cannot be booked; other hours stay free.
+  Widget _todayCard(List<Booking> todays) {
+    const hours = [
+      '09:00', '10:00', '11:00', '12:00', '13:00',
+      '14:00', '15:00', '16:00', '17:00', '18:00',
+    ];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text("Today's schedule",
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            const Text(
+              'While you are out on a shoot, that hour cannot be booked. After you return, other hours are bookable.',
+              style: TextStyle(color: Colors.grey, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            ...hours.map((h) {
+              final b =
+                  todays.where((x) => x.slotStart == h).firstOrNull;
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 48,
+                      child: Text(h,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold)),
+                    ),
+                    Expanded(
+                      child: Text(
+                        b == null
+                            ? 'Free'
+                            : '${b.name} · ${b.service ?? b.type}'
+                                '${b.urgent ? ' · URGENT (3X)' : ''}\n'
+                                '${b.status} · payment ${b.paymentStatus}'
+                                '${b.status == 'done' ? ' · shoot done' : ''}',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _bookingCard(Booking b) => Card(
         child: ListTile(
           title: Text('${b.name} · ${b.purpose}'),
           subtitle: Text(
-            '${b.slotDate} ${b.slotStart}–${b.slotEnd} · ${b.type} · ${b.paymentStatus}',
+            '${b.slotDate} ${b.slotStart}–${b.slotEnd} · ${b.service ?? b.type}${b.urgent ? ' · URGENT (3X)' : ''} · ${b.paymentStatus}'
+            '${b.upiStatus == 'returned' ? ' · UPI payment returned, awaiting your confirmation' : ''}',
           ),
-          trailing: Chip(label: Text(b.status)),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (b.paymentStatus == 'pending_payment' &&
+                  b.upiStatus == 'returned')
+                TextButton(
+                  onPressed: _busy ? null : () => _confirmPayment(b),
+                  child: const Text('Confirm payment'),
+                ),
+              if (b.status != 'done')
+                PopupMenuButton<String>(
+                  onSelected: (v) => _setBookingStatus(b, v),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                        value: 'done', child: Text('Mark shoot done')),
+                    PopupMenuItem(
+                        value: 'confirmed', child: Text('Confirm')),
+                    PopupMenuItem(
+                        value: 'postponed',
+                        child: Text('Postpone (frees the slot)')),
+                    PopupMenuItem(
+                        value: 'rescheduled',
+                        child:
+                            Text('Move to another time (frees the slot)')),
+                  ],
+                )
+              else
+                Chip(label: Text(b.status)),
+            ],
+          ),
           onTap: widget.onOpen == null
               ? null
               : () => widget.onOpen!('campaign', b.id),

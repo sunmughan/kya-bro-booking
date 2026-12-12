@@ -27,6 +27,7 @@ class Campaign {
   final String creatorId;
   final String creatorName;
   final String clientName;
+  final String? clientUid;
   final String title;
   final String type;
   final String status;
@@ -55,6 +56,7 @@ class Campaign {
     required this.creatorId,
     required this.creatorName,
     required this.clientName,
+    this.clientUid,
     required this.title,
     required this.type,
     required this.status,
@@ -84,6 +86,7 @@ class Campaign {
         creatorId: (m['creatorId'] ?? '') as String,
         creatorName: (m['creatorName'] ?? '') as String,
         clientName: (m['clientName'] ?? '') as String,
+        clientUid: m['clientUid'] as String?,
         title: (m['title'] ?? '') as String,
         type: (m['type'] ?? '') as String,
         status: (m['status'] ?? 'new') as String,
@@ -178,6 +181,7 @@ class AppNotification {
   final String screen; // campaign | chat | payment | booking | ranking
   final String? refId;
   final String role; // client | creator
+  final String? uid; // recipient uid: inbox items are scoped to one user
   final bool read;
   final DateTime? createdAt;
   const AppNotification({
@@ -187,6 +191,7 @@ class AppNotification {
     required this.screen,
     this.refId,
     required this.role,
+    this.uid,
     required this.read,
     this.createdAt,
   });
@@ -198,6 +203,7 @@ class AppNotification {
         screen: (m['screen'] ?? 'campaign') as String,
         refId: m['refId'] as String?,
         role: (m['role'] ?? 'client') as String,
+        uid: m['uid'] as String?,
         read: m['read'] == true,
         createdAt: (m['createdAt'] as Timestamp?)?.toDate(),
       );
@@ -207,6 +213,11 @@ class AppNotification {
 /// rating, reviews and completed bookings are COMPUTED from delivered
 /// campaigns (see rankingScore), never stored, so they can never go stale.
 /// Engagement numbers are owner-entered in the admin Creator tab.
+/// The fixed service set a creator offers. Kept to three on purpose:
+/// at the end of the day it is all video work, so creator types are
+/// never split into many categories.
+const List<String> creatorServiceOptions = ['Ads', 'Shoots', 'Videos'];
+
 class Creator {
   final String id;
   final String displayName;
@@ -234,7 +245,20 @@ class Creator {
   // `usernames` collection. Social fields are what the creator typed;
   // [portfolioUrl] is the portfolio link / website, when given.
   final String? ownerUid, username;
-  final String? whatsapp, youtube, facebook, otherSocial, portfolioUrl;
+  // Services the creator offers, from the fixed set Ads / Shoots /
+  // Videos. Empty = not set yet; the UI treats it as all three.
+  final List<String> services;
+  // True once the profile-listing fee (if any) is paid via Razorpay.
+  final bool listingPaid;
+  // Public aggregates, so the browse list, profile page and ranking can
+  // show real numbers without reading other people's campaigns. Written
+  // by the delivery/rating paths (server-side for ratings), never typed.
+  final int completedCount;
+  final double ratingAvg;
+  final int ratingCount;
+  final String? youtube, facebook, otherSocial, portfolioUrl;
+  // WhatsApp + email live in the private `creators/<uid>/private/contact`
+  // subcollection (owner + Super Admin only), never in the public doc.
   // Verification status. Phone/email come from Firebase Auth; Instagram
   // and YouTube are true only after a live connect + stats fetch.
   final bool phoneVerified, emailVerified;
@@ -317,7 +341,11 @@ class Creator {
     this.createdAt,
     this.ownerUid,
     this.username,
-    this.whatsapp,
+    this.services = const [],
+    this.listingPaid = false,
+    this.completedCount = 0,
+    this.ratingAvg = 0,
+    this.ratingCount = 0,
     this.youtube,
     this.facebook,
     this.otherSocial,
@@ -405,7 +433,14 @@ class Creator {
         createdAt: (m['createdAt'] as Timestamp?)?.toDate(),
         ownerUid: m['ownerUid'] as String?,
         username: m['username'] as String?,
-        whatsapp: m['whatsapp'] as String?,
+        services: (m['services'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            const [],
+        listingPaid: m['listingPaid'] == true,
+        completedCount: (m['completedCount'] as num?)?.toInt() ?? 0,
+        ratingAvg: (m['ratingAvg'] as num?)?.toDouble() ?? 0,
+        ratingCount: (m['ratingCount'] as num?)?.toInt() ?? 0,
         youtube: m['youtube'] as String?,
         facebook: m['facebook'] as String?,
         otherSocial: m['otherSocial'] as String?,
@@ -580,6 +615,31 @@ List<CreatorRank> rankCreators(List<Campaign> delivered) {
     if (a.completed != b.completed) return b.completed - a.completed;
     if (a.ratingAvg != b.ratingAvg) return b.ratingAvg.compareTo(a.ratingAvg);
     return b.onTimeRate.compareTo(a.onTimeRate);
+  });
+  return ranks;
+}
+
+/// Ranks creators from the public aggregates on their creator docs.
+/// This is what the browse list and ranking page use: campaigns are
+/// party-scoped (a stranger must not read other people's bookings), so
+/// the public ranking can never be computed from campaigns. All-time
+/// only — the aggregates carry no time window.
+/// (shortcut: on-time rate is not in the aggregates, so it ranks 0 here.)
+List<CreatorRank> rankCreatorsFromAggregates(List<Creator> creators) {
+  final ranks = creators
+      .where((c) => c.completedCount > 0)
+      .map((c) => CreatorRank(
+            creatorId: c.id,
+            completed: c.completedCount,
+            ratingAvg: c.ratingAvg,
+            ratings: c.ratingCount,
+            onTimeRate: 0,
+          ))
+      .toList();
+  ranks.sort((a, b) {
+    if (a.completed != b.completed) return b.completed - a.completed;
+    if (a.ratingAvg != b.ratingAvg) return b.ratingAvg.compareTo(a.ratingAvg);
+    return b.ratings - a.ratings;
   });
   return ranks;
 }

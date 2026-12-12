@@ -1,20 +1,26 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'admin_ui.dart';
 import 'animations.dart';
 import 'campaigns_ui.dart';
 import 'config.dart';
+import 'creator_registration.dart';
 import 'device_calendar_service.dart';
 import 'firestore_service.dart';
 import 'functions_service.dart';
 import 'marketplace.dart';
+import 'marketplace_models.dart';
 import 'marketplace_service.dart';
 import 'marketplace_theme.dart';
 import 'models.dart';
 import 'notification_service.dart';
 import 'payment_service.dart';
+import 'roles.dart';
 import 'splash.dart';
 import 'upi_service.dart';
 import 'urgency.dart';
@@ -52,11 +58,13 @@ Future<void> main() async {
   // Booking navigation for the marketplace screens (no import cycle:
   // marketplace.dart only holds the callback).
   MarketplaceNavigation.openBooking =
-      (context, creatorId, creatorName) => Navigator.of(context).push(
+      (context, creatorId, creatorName, {String? service}) =>
+          Navigator.of(context).push(
             MaterialPageRoute(
               builder: (_) => BookingPage(
                 creatorId: creatorId,
                 creatorName: creatorName,
+                initialService: service,
               ),
             ),
           );
@@ -84,6 +92,8 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
+  AppRole _role = AppRole.public;
+  StreamSubscription<AppRole>? _roleSub;
 
   @override
   void initState() {
@@ -98,6 +108,43 @@ class _HomeShellState extends State<HomeShell> {
       WidgetsBinding.instance.addPostFrameCallback(
           (_) => openScreen(pending.screen, pending.refId));
     }
+    // Role comes from server state (allowlist doc + creator doc), never
+    // from a client-settable field. The Admin tab appears only for the
+    // Super Admin; everyone else sees the public tabs.
+    _roleSub = RoleService().stream().listen((r) {
+      if (mounted) setState(() => _role = r);
+    });
+  }
+
+  @override
+  void dispose() {
+    _roleSub?.cancel();
+    super.dispose();
+  }
+
+  /// Super Admin "View as": opens the target account exactly as that
+  /// role sees it. Audited server-side; the target's credentials are
+  /// never touched.
+  Future<void> _viewAs({
+    required String targetUid,
+    required String targetLabel,
+    required AppRole targetRole,
+  }) async {
+    final adminUid = FirebaseAuth.instance.currentUser?.uid;
+    if (adminUid == null) return;
+    await ImpersonationService.instance.start(
+      adminUid: adminUid,
+      targetUid: targetUid,
+      targetLabel: targetLabel,
+      targetRole: targetRole,
+    );
+  }
+
+  Future<void> _exitImpersonation() async {
+    final adminUid = FirebaseAuth.instance.currentUser?.uid;
+    if (adminUid == null) return;
+    await ImpersonationService.instance.stop(adminUid: adminUid);
+    if (mounted) setState(() => _tab = 4);
   }
 
   /// Deep-link routing for notification taps (FCM data payload and inbox
@@ -144,55 +191,171 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = <Widget>[
-      BrowsePage(onOpen: openScreen),
-      const CampaignsPage(),
-      const ChatListPage(),
-      MorePage(onOpen: openScreen),
-    ];
+    return ValueListenableBuilder<ImpersonatedSession?>(
+      valueListenable: ImpersonationService.instance,
+      builder: (context, session, _) {
+        if (session != null) return _buildImpersonationView(session);
+        final isAdmin = _role == AppRole.superAdmin;
+        final pages = <Widget>[
+          BrowsePage(onOpen: openScreen),
+          const CampaignsPage(),
+          const ChatListPage(),
+          MorePage(onOpen: openScreen),
+          if (isAdmin) AdminHome(onViewAs: _viewAs),
+        ];
+        final tab = _tab >= pages.length ? 0 : _tab;
+        return Scaffold(
+          appBar: AppBar(title: const Text('हमर Creators')),
+          body: Column(children: [
+            if (!FirestoreService.available)
+              Container(
+                width: double.infinity,
+                color: Colors.amber.shade100,
+                padding: const EdgeInsets.all(10),
+                child: const Text(
+                  'Firebase is not connected yet. Content shows TBD / updated-by-owner states until the owner completes the Firebase console step (see README). No fake data is shown.',
+                  style: TextStyle(fontSize: 13, color: Colors.black87),
+                ),
+              ),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 250),
+                child: Container(key: ValueKey(tab), child: pages[tab]),
+              ),
+            ),
+          ]),
+          bottomNavigationBar: BottomNavigationBar(
+            currentIndex: tab,
+            onTap: (i) => setState(() => _tab = i),
+            items: [
+              const BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
+              const BottomNavigationBarItem(icon: Icon(Icons.grid_view), label: 'Campaigns'),
+              const BottomNavigationBarItem(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
+              const BottomNavigationBarItem(icon: Icon(Icons.menu), label: 'More'),
+              if (isAdmin)
+                const BottomNavigationBarItem(icon: Icon(Icons.admin_panel_settings), label: 'Admin'),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// The impersonated account's own view, under a red banner that says
+  /// exactly whose account this is. Exiting returns to the Admin tab.
+  Widget _buildImpersonationView(ImpersonatedSession session) {
+    final Widget body;
+    if (session.targetRole == AppRole.creator) {
+      body = StreamBuilder<Creator?>(
+        stream: MarketplaceService.creatorStream(session.targetUid),
+        builder: (c, snap) {
+          final cr = snap.data;
+          if (cr == null) {
+            return const Center(
+                child: Text('Creator not found.'));
+          }
+          return CreatorDashboardPage(
+            uid: session.targetUid,
+            creator: cr,
+            onOpen: openScreen,
+          );
+        },
+      );
+    } else {
+      body = ClientBookingsView(
+        clientUid: session.targetUid,
+        clientLabel: session.targetLabel,
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('हमर Creators')),
       body: Column(children: [
-        if (!FirestoreService.available)
-          Container(
-            width: double.infinity,
-            color: Colors.amber.shade100,
-            padding: const EdgeInsets.all(10),
-            child: const Text(
-              'Firebase is not connected yet. Content shows TBD / updated-by-owner states until the owner completes the Firebase console step (see README). No fake data is shown.',
-              style: TextStyle(fontSize: 13, color: Colors.black87),
+        Container(
+          width: double.infinity,
+          color: Colors.red.shade700,
+          padding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(children: [
+            const Icon(Icons.visibility, color: Colors.white, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Viewing as ${session.targetLabel} (${session.targetRole.name}) — every action is audited.',
+                style: const TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.bold),
+              ),
             ),
-          ),
-        Expanded(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 250),
-            child: Container(key: ValueKey(_tab), child: pages[_tab]),
-          ),
+            TextButton(
+              onPressed: _exitImpersonation,
+              child: const Text('Exit',
+                  style: TextStyle(color: Colors.white)),
+            ),
+          ]),
         ),
+        Expanded(child: body),
       ]),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _tab,
-        onTap: (i) => setState(() => _tab = i),
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
-          BottomNavigationBarItem(icon: Icon(Icons.grid_view), label: 'Campaigns'),
-          BottomNavigationBarItem(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
-          BottomNavigationBarItem(icon: Icon(Icons.menu), label: 'More'),
-        ],
-      ),
     );
   }
 }
 
 // ---------------- Booking ----------------
 
+/// What a public client sees of their own data: their bookings with
+/// status + payment state. Used for the Super Admin "View as" client view.
+class ClientBookingsView extends StatelessWidget {
+  final String clientUid;
+  final String clientLabel;
+  const ClientBookingsView({
+    super.key,
+    required this.clientUid,
+    required this.clientLabel,
+  });
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<Booking>>(
+      stream: FirestoreService.clientBookingsStream(clientUid),
+      builder: (c, snap) {
+        final bookings = (snap.data ?? [])
+          ..sort((a, b) => b.slotDate.compareTo(a.slotDate));
+        if (bookings.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text('$clientLabel has no bookings yet.'),
+            ),
+          );
+        }
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          Text('$clientLabel — bookings',
+              style:
+                  const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          ...bookings.map((b) => Card(
+                child: ListTile(
+                  title: Text('${b.slotDate} ${b.slotStart}'),
+                  subtitle: Text(
+                    '${b.service ?? b.type} · ${b.purpose}\n'
+                    'Status: ${b.status} · Payment: ${b.paymentStatus}'
+                    '${b.urgent ? ' · Urgent (3X)' : ''}',
+                  ),
+                  isThreeLine: true,
+                ),
+              )),
+        ]);
+      },
+    );
+  }
+}
+
 class BookingPage extends StatefulWidget {
   final String creatorId;
   final String creatorName;
+  final String? initialService;
   const BookingPage({
     super.key,
     this.creatorId = 'kya-bro',
     this.creatorName = 'Kya Bro',
+    this.initialService,
   });
   @override
   State<BookingPage> createState() => _BookingPageState();
@@ -200,6 +363,10 @@ class BookingPage extends StatefulWidget {
 
 class _BookingPageState extends State<BookingPage> {
   String _type = 'Video';
+  // One simple service, not a split into many creator types: at the end
+  // of the day it is all video work.
+  String _service = 'Videos';
+  bool _urgent = false;
   int _storyCount = 1;
   int _duration = 30; // seconds: 30, 45 or 60 ONLY
   String? _package; // Weekly | Monthly | null
@@ -209,6 +376,15 @@ class _BookingPageState extends State<BookingPage> {
   String? _slotTime;
   DateTime? _deliveryDue;
   bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialService != null &&
+        ['Ads', 'Shoots', 'Videos'].contains(widget.initialService)) {
+      _service = widget.initialService!;
+    }
+  }
 
   DateTime _slotDateTime() {
     final t = (_slotTime ?? '09:00').split(':');
@@ -249,17 +425,25 @@ class _BookingPageState extends State<BookingPage> {
     setState(() => _submitting = true);
     try {
       final orderedAt = DateTime.now();
-      final urgency = calculateUrgency(orderedAt: orderedAt, deliveryDue: _deliveryDue!, nextDayMultiplier: nextDayMultiplier);
+      // Urgent booking: 3X the base price, no delivery-urgency math.
+      final urgency = _urgent
+          ? const UrgencyResult(
+              'Urgent', urgentMultiplier, 'Urgent booking: 3x base price')
+          : calculateUrgency(orderedAt: orderedAt, deliveryDue: _deliveryDue!, nextDayMultiplier: nextDayMultiplier);
       final base = _basePrice(plans);
       final total = urgencyTotal(basePrice: base, multiplier: urgency.multiplier);
-      final slotId = Slot.docIdFor(_slotDay, _slotTime!);
+      final slotId = Slot.docIdFor(widget.creatorId, _slotDay, _slotTime!);
       final slotStart = _slotDateTime();
+      final clientUid = FirebaseAuth.instance.currentUser?.uid;
       final bookingData = <String, dynamic>{
         'creatorId': widget.creatorId,
         'creatorName': widget.creatorName,
+        'clientUid': clientUid,
         'name': _name.text.trim(),
         'purpose': _purpose.text.trim(),
         'type': _type,
+        'service': _service,
+        'urgent': _urgent,
         'storyCount': _type == 'Story' ? _storyCount : null,
         'durationSeconds': _type == 'Video' ? _duration : null,
         'packageKind': _package,
@@ -279,6 +463,7 @@ class _BookingPageState extends State<BookingPage> {
         'creatorId': widget.creatorId,
         'creatorName': widget.creatorName,
         'clientName': _name.text.trim(),
+        'clientUid': clientUid,
         'title': _purpose.text.trim(),
         'type': _type,
         'deliveryDue': Timestamp.fromDate(_deliveryDue!),
@@ -293,12 +478,26 @@ class _BookingPageState extends State<BookingPage> {
           {'title': 'Final post live on profile', 'done': false},
         ],
       };
-      final id = await FirestoreService.bookSlotTransaction(
+      final result = await FirestoreService.bookSlotTransaction(
+        creatorId: widget.creatorId,
         bookingData: bookingData,
         slotId: slotId,
         slotData: {'date': bookingData['slotDate'], 'startTime': _slotTime, 'endTime': Slot.endTimeFor(_slotTime!), 'status': 'booked'},
         campaignData: campaignData,
+        urgent: _urgent,
       );
+      final id = result.bookingId;
+      if (result.displacedBookingId != null) {
+        // The displaced client was notified inside the transaction; tell
+        // the creator too, so the moved booking is on their radar.
+        await MarketplaceService.notifyBookingChange(
+          bookingId: id,
+          creatorUid: widget.creatorId,
+          title: 'Urgent booking',
+          body:
+              'An urgent booking took ${bookingData['slotDate']} ${_slotTime}. The previous booking was moved to postponed.',
+        );
+      }
       if (!mounted) return;
       Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => ConfirmationPage(
@@ -340,16 +539,19 @@ class _BookingPageState extends State<BookingPage> {
           builder: (c, setSnap) {
             final mult = setSnap.data?.nextDayMultiplier ?? 1.25;
             final base = _basePrice(plans);
-            final urgency = _deliveryDue == null
-                ? null
-                : calculateUrgency(orderedAt: DateTime.now(), deliveryDue: _deliveryDue!, nextDayMultiplier: mult);
+            final urgency = _urgent
+                ? const UrgencyResult(
+                    'Urgent', urgentMultiplier, 'Urgent booking: 3x base price')
+                : (_deliveryDue == null
+                    ? null
+                    : calculateUrgency(orderedAt: DateTime.now(), deliveryDue: _deliveryDue!, nextDayMultiplier: mult));
             final total = urgency == null ? null : urgencyTotal(basePrice: base, multiplier: urgency.multiplier);
             return StreamBuilder<Set<String>>(
               stream: FirestoreService.blockedDaysStream(),
               builder: (c, blockSnap) {
                 final blocked = blockSnap.data ?? {};
                 return StreamBuilder<List<Slot>>(
-                  stream: FirestoreService.slotsForDayStream(_slotDay),
+                  stream: FirestoreService.slotsForDayStream(widget.creatorId, _slotDay),
                   builder: (c, slotSnap) {
                     final byTime = {for (final s in slotSnap.data ?? []) s.startTime: s};
                     final dayKey = '${_slotDay.year}-${_slotDay.month.toString().padLeft(2, '0')}-${_slotDay.day.toString().padLeft(2, '0')}';
@@ -359,6 +561,20 @@ class _BookingPageState extends State<BookingPage> {
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           const Text('Booking type', style: TextStyle(fontWeight: FontWeight.bold)),
                           Wrap(spacing: 8, children: ['Story', 'Video', 'Post', 'Carousel'].map((t) => ChoiceChip(label: Text(t), selected: _type == t, onSelected: (_) => setState(() => _type = t))).toList()),
+                        ]),
+                      ),
+                      FadeSlideIn(
+                        delayMs: 30,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const SizedBox(height: 12),
+                          const Text('Service', style: TextStyle(fontWeight: FontWeight.bold)),
+                          Wrap(spacing: 8, children: ['Ads', 'Shoots', 'Videos'].map((s) => ChoiceChip(label: Text(s), selected: _service == s, onSelected: (_) => setState(() => _service = s))).toList()),
+                          SwitchListTile(
+                            title: const Text('Urgent booking — 3X price'),
+                            subtitle: const Text('Takes the slot even if it is booked. The current booking is moved to postponed and its client is notified.'),
+                            value: _urgent,
+                            onChanged: (v) => setState(() => _urgent = v),
+                          ),
                         ]),
                       ),
                       if (_type == 'Story') FadeSlideIn(
@@ -406,7 +622,9 @@ class _BookingPageState extends State<BookingPage> {
                         delayMs: 240,
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           const SizedBox(height: 16),
-                          const Text('Pick a day and time (booked slots are greyed and cannot be selected)', style: TextStyle(fontWeight: FontWeight.bold)),
+                          const Text('Pick a day and time (booked slots are greyed and cannot be selected, unless this is an urgent booking)', style: TextStyle(fontWeight: FontWeight.bold)),
+                          if (_urgent)
+                            const Text('Urgent booking can take a booked slot. The current booking is moved to postponed and its client is notified.', style: TextStyle(color: Colors.red)),
                           const SizedBox(height: 8),
                           Row(children: [
                             Expanded(child: Text('Day: $dayKey${dayBlocked ? ' (blocked by owner)' : ''}')),
@@ -426,11 +644,11 @@ class _BookingPageState extends State<BookingPage> {
                               final occupied = slot != null && !slot.bookable;
                               final selected = _slotTime == t;
                               return ChoiceChip(
-                                label: Text(occupied ? '$t (booked)' : t),
+                                label: Text(occupied ? (_urgent ? '$t (booked — urgent)' : '$t (booked)') : t),
                                 selected: selected,
                                 selectedColor: Colors.deepOrange.shade200,
                                 disabledColor: Colors.grey.shade300,
-                                onSelected: occupied ? null : (_) => setState(() => _slotTime = t),
+                                onSelected: (occupied && !_urgent) ? null : (_) => setState(() => _slotTime = t),
                               );
                             }).toList()),
                         ]),

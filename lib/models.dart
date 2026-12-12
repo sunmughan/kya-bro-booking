@@ -103,12 +103,16 @@ class AppSettings {
   // content/settings. Sign in with Google needs it on Android because
   // no google-services.json is bundled in this repo.
   final String? googleWebClientId;
+  // Profile-listing fee in INR, set by the owner in the admin Plans tab.
+  // 0 = no fee charged. Paid via Razorpay to the platform account.
+  final int listingFeeInr;
   const AppSettings({
     required this.nextDayMultiplier,
     this.razorpayKeyId,
     this.metaAppId,
     this.instagramCallbackUrl,
     this.googleWebClientId,
+    this.listingFeeInr = 0,
   });
   factory AppSettings.fromMap(Map<String, dynamic> m) {
     final v = (m['nextDayMultiplier'] as num?)?.toDouble() ?? 1.25;
@@ -123,6 +127,7 @@ class AppSettings {
       instagramCallbackUrl: cb == null || cb.isEmpty ? null : cb,
       googleWebClientId:
           webClient == null || webClient.isEmpty ? null : webClient,
+      listingFeeInr: (m['listingFeeInr'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -226,10 +231,14 @@ class SmtpConfig {
   bool get isEmpty => host == null || host!.isEmpty;
 }
 
-/// A bookable time slot. Doc id: `YYYY-MM-DD_HHmm`.
+/// A bookable time slot. Doc id: `<creatorId>_YYYY-MM-DD_HHmm` — per
+/// creator, so one creator's booking never blocks another creator's day.
+/// (Old global ids `YYYY-MM-DD_HHmm` without a creator prefix are simply
+/// never read again.)
 /// status: free | held | booked | blocked (admin-blocked day/time).
 class Slot {
   final String id, date, startTime, endTime, status;
+  final String creatorId;
   final String? bookingId, blockReason;
   const Slot({
     required this.id,
@@ -237,6 +246,7 @@ class Slot {
     required this.startTime,
     required this.endTime,
     required this.status,
+    this.creatorId = '',
   })  : bookingId = null,
         blockReason = null;
   Slot.withDetail({
@@ -245,6 +255,7 @@ class Slot {
     required this.startTime,
     required this.endTime,
     required this.status,
+    this.creatorId = '',
     this.bookingId,
     this.blockReason,
   });
@@ -252,6 +263,7 @@ class Slot {
       Slot.withDetail(
         id: id,
         date: (m['date'] ?? '') as String,
+        creatorId: (m['creatorId'] ?? '') as String,
         startTime: (m['startTime'] ?? '') as String,
         endTime: (m['endTime'] ?? '') as String,
         status: (m['status'] ?? 'free') as String,
@@ -259,7 +271,8 @@ class Slot {
         blockReason: m['blockReason'] as String?,
       );
   bool get bookable => status == 'free';
-  static String docIdFor(DateTime day, String hhmm) =>
+  static String docIdFor(String creatorId, DateTime day, String hhmm) =>
+      '${creatorId}_'
       '${day.year.toString().padLeft(4, '0')}-'
       '${day.month.toString().padLeft(2, '0')}-'
       '${day.day.toString().padLeft(2, '0')}_$hhmm';
@@ -276,12 +289,16 @@ class Slot {
   }
 }
 
-/// Booking statuses: new -> confirmed -> done. Payment is separate:
+/// Booking statuses: new -> confirmed -> done. Postponed / rescheduled
+/// free the slot again, so the hour becomes bookable. Payment is separate:
 /// pending_payment until a Razorpay payment succeeds (or the owner confirms).
 class Booking {
   final String id, name, purpose, type, status, paymentStatus;
   final String slotId, slotDate, slotStart, slotEnd;
   final String creatorId;
+  final String? clientUid;
+  final String? service;
+  final bool urgent;
   final int? storyCount, durationSeconds;
   final String? packageKind, urgencyTier;
   final double? multiplier, basePrice, totalPrice;
@@ -299,6 +316,9 @@ class Booking {
     required this.slotStart,
     required this.slotEnd,
     this.creatorId = 'kya-bro',
+    this.clientUid,
+    this.service,
+    this.urgent = false,
     this.storyCount,
     this.durationSeconds,
     this.packageKind,
@@ -323,6 +343,9 @@ class Booking {
         slotStart: (m['slotStart'] ?? '') as String,
         slotEnd: (m['slotEnd'] ?? '') as String,
         creatorId: (m['creatorId'] ?? 'kya-bro') as String,
+        clientUid: m['clientUid'] as String?,
+        service: m['service'] as String?,
+        urgent: m['urgent'] == true,
         storyCount: (m['storyCount'] as num?)?.toInt(),
         durationSeconds: (m['durationSeconds'] as num?)?.toInt(),
         packageKind: m['packageKind'] as String?,

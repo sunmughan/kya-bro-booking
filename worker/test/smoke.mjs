@@ -4,7 +4,7 @@
 // Run: node test/smoke.mjs   (exit 0 = all checks passed)
 
 import assert from 'node:assert/strict';
-import {generateKeyPairSync, sign as nodeSign} from 'node:crypto';
+import {createHmac, generateKeyPairSync, sign as nodeSign} from 'node:crypto';
 import worker from '../src/index.js';
 
 // ---- Test RSA key: signs the fake ID tokens AND the fake service account.
@@ -95,11 +95,16 @@ globalThis.fetch = async (url, opts = {}) => {
       if (docPath === 'content/settings') {
         return json(200, fsDoc('content', 'settings', {
           razorpayKeyId: 'rzp_test_abc',
+          listingFeeInr: 499,
           metaAppId: 'app123',
           instagramCallbackUrl: 'https://x.workers.dev/instagramOAuthCallback',
         }));
       }
       if (docPath === 'bookings/b1') return json(200, fsDoc('bookings', 'b1', {totalPrice: 500}));
+      if (docPath === 'creators/uid-1') return json(200, fsDoc('creators', 'uid-1', {listingPaid: false}));
+      if (docPath === 'creators/creator-1') return json(200, fsDoc('creators', 'creator-1', {ratingCount: 2, ratingAvg: 4}));
+      if (docPath === 'campaigns/c1') return json(200, fsDoc('campaigns', 'c1', {clientUid: 'uid-1', creatorId: 'creator-1', status: 'delivered'}));
+      if (docPath === 'campaigns/c2') return json(200, fsDoc('campaigns', 'c2', {clientUid: 'uid-1', creatorId: 'creator-1', status: 'delivered', rating: 5}));
       if (docPath === 'featuredPlans/p1') return json(200, fsDoc('featuredPlans', 'p1', {price: 999, days: 30}));
       if (docPath === 'content/instagramConnection') {
         return json(200, fsDoc('content', 'instagramConnection', {pendingState: 'state-abc'}));
@@ -299,7 +304,7 @@ check('unknown booking -> 404 Booking not found.', r.status === 404 && r.json.er
 
 // happy path: order created, booking updated, Razorpay got paise + receipt
 r = await call('/createRazorpayOrder', {method: 'POST', token: goodToken, body: {bookingId: 'b1'}});
-check('booking order -> 200 {orderId, keyId, amount: 500}', r.status === 200 && r.json.orderId === 'order_test123' && r.json.keyId === 'rzp_test_abc' && r.json.amount === 500);
+check('booking order -> 200 {result: {orderId, keyId, amount: 500}}', r.status === 200 && r.json.result.orderId === 'order_test123' && r.json.result.keyId === 'rzp_test_abc' && r.json.result.amount === 500);
 check('booking patched with razorpayOrderId + pending_payment', patches['bookings/b1'] && patches['bookings/b1'].razorpayOrderId === 'order_test123' && patches['bookings/b1'].paymentStatus === 'pending_payment');
 const rzBody = JSON.parse(calls.find((c) => c.method === 'RAZORPAY_BODY').url);
 check('Razorpay got amount 50000 paise, receipt b1', rzBody.amount === 50000 && rzBody.currency === 'INR' && rzBody.receipt === 'b1' && rzBody.notes.bookingId === 'b1');
@@ -308,9 +313,42 @@ check('Razorpay got amount 50000 paise, receipt b1', rzBody.amount === 50000 && 
 r = await call('/createFeaturedOrder', {method: 'POST', token: goodToken, body: {creatorId: 'c1', planId: 'nope'}});
 check('unknown plan -> 404 Featured plan not found.', r.status === 404 && r.json.error.message === 'Featured plan not found.');
 r = await call('/createFeaturedOrder', {method: 'POST', token: goodToken, body: {creatorId: 'c1', planId: 'p1'}});
-check('featured order -> 200 amount 999', r.status === 200 && r.json.orderId === 'order_test123' && r.json.amount === 999);
+check('featured order -> 200 {result: amount 999}', r.status === 200 && r.json.result.orderId === 'order_test123' && r.json.result.amount === 999);
 const rzBody2 = JSON.parse(calls.filter((c) => c.method === 'RAZORPAY_BODY').at(-1).url);
 check('featured receipt is featured_c1_p1', rzBody2.receipt === 'featured_c1_p1' && rzBody2.notes.kind === 'featured');
+
+// listing fee: someone else cannot pay your fee; the app's {'data': ...}
+// envelope unwraps; the fee comes from content/settings, never the client.
+r = await call('/createListingFeeOrder', {method: 'POST', token: makeIdToken({sub: 'someone-else'}), body: {creatorId: 'uid-1'}});
+check('listing fee for another uid -> 403', r.status === 403 && r.json.error.code === 'permission-denied');
+r = await call('/createListingFeeOrder', {method: 'POST', token: goodToken, body: {data: {creatorId: 'uid-1'}}});
+check('listing fee via app envelope -> 200 {result: amount 499}', r.status === 200 && r.json.result.orderId === 'order_test123' && r.json.result.amount === 499);
+const rzBody3 = JSON.parse(calls.filter((c) => c.method === 'RAZORPAY_BODY').at(-1).url);
+check('listing fee Razorpay got 49900 paise, receipt listing_uid-1', rzBody3.amount === 49900 && rzBody3.receipt === 'listing_uid-1' && rzBody3.notes.kind === 'listingFee');
+
+// listing fee verify: no secret -> failed-precondition; bad signature ->
+// verified false and nothing written; good HMAC -> verified true, creator
+// marked paid, receipt written.
+const goodSig = createHmac('sha256', 'dummy-secret').update('order_test123|pay_123').digest('hex');
+r = await call('/verifyListingFeePayment', {method: 'POST', token: goodToken, body: {creatorId: 'uid-1', paymentId: 'pay_123', orderId: 'order_test123', signature: goodSig}, env: {...ENV, RAZORPAY_SECRET: undefined}});
+check('listing verify with no secret -> 400 failed-precondition', r.status === 400 && r.json.error.code === 'failed-precondition');
+r = await call('/verifyListingFeePayment', {method: 'POST', token: goodToken, body: {creatorId: 'uid-1', paymentId: 'pay_123', orderId: 'order_test123', signature: '00'.repeat(32)}});
+check('listing verify bad signature -> verified false', r.status === 200 && r.json.result.verified === false);
+check('bad signature wrote nothing to the creator', !patches['creators/uid-1']);
+r = await call('/verifyListingFeePayment', {method: 'POST', token: goodToken, body: {creatorId: 'uid-1', paymentId: 'pay_123', orderId: 'order_test123', signature: goodSig}});
+check('listing verify good signature -> verified true', r.status === 200 && r.json.result.verified === true);
+check('listing verify marked creator paid', patches['creators/uid-1'] && patches['creators/uid-1'].listingPaid === true);
+check('listing fee receipt written', patches['listingFees/uid-1_order_test123'] && patches['listingFees/uid-1_order_test123'].paymentId === 'pay_123');
+
+// ratings: only the campaign's client can rate, only once, only delivered.
+r = await call('/submitCampaignRating', {method: 'POST', token: makeIdToken({sub: 'someone-else'}), body: {campaignId: 'c1', stars: 5}});
+check('rating by non-client -> 403', r.status === 403 && r.json.error.code === 'permission-denied');
+r = await call('/submitCampaignRating', {method: 'POST', token: goodToken, body: {campaignId: 'c2', stars: 5}});
+check('rating an already-rated campaign -> 400', r.status === 400 && r.json.error.code === 'failed-precondition');
+r = await call('/submitCampaignRating', {method: 'POST', token: goodToken, body: {campaignId: 'c1', stars: 5}});
+check('rating -> 200 {result: {rated: true}}', r.status === 200 && r.json.result.rated === true);
+check('rating written on campaign', patches['campaigns/c1'] && patches['campaigns/c1'].rating === 5);
+check('creator aggregate updated: count 3, avg (4*2+5)/3', patches['creators/creator-1'] && patches['creators/creator-1'].ratingCount === 3 && Math.abs(patches['creators/creator-1'].ratingAvg - 13 / 3) < 1e-9);
 
 // refresh: no connection, no legacy token -> needs_token, nothing written
 const statsPatchesBefore = Object.keys(patches).filter((k) => k === 'content/stats').length;

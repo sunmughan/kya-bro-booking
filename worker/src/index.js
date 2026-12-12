@@ -4,8 +4,11 @@
 // rewritten to 1st-gen (v1) Cloud Functions by a separate agent.
 //
 // Endpoints (all JSON unless noted):
-//   POST /createRazorpayOrder   {bookingId}            -> {orderId, keyId, amount}
-//   POST /createFeaturedOrder   {creatorId, planId}    -> {orderId, keyId, amount}
+//   POST /createRazorpayOrder   {bookingId}            -> {result: {orderId, keyId, amount}}
+//   POST /createFeaturedOrder   {creatorId, planId}    -> {result: {orderId, keyId, amount}}
+//   POST /createListingFeeOrder {creatorId}            -> {result: {orderId, keyId, amount}}
+//   POST /verifyListingFeePayment {creatorId, paymentId, orderId, signature} -> {result: {verified}}
+//   POST /submitCampaignRating  {campaignId, stars}    -> {result: {rated}}
 //   POST /refreshCreatorStats   {}                     -> {status, ...}
 //   POST /instagramConnectUrl   {creatorUid}           -> {result: {url}}
 //   POST /refreshCreatorInstagramStats {creatorUid}     -> {result: {status, ...}}
@@ -23,7 +26,13 @@
 
 import {verifyIdToken} from './auth.js';
 import {createDb} from './firestore.js';
-import {createRazorpayOrder, createFeaturedOrder} from './razorpay.js';
+import {
+  createRazorpayOrder,
+  createFeaturedOrder,
+  createListingFeeOrder,
+  verifyListingFeePayment,
+} from './razorpay.js';
+import {submitCampaignRating} from './ratings.js';
 import {
   refreshCreatorStats,
   refreshCreatorInstagramStats,
@@ -50,6 +59,9 @@ export default {
       const posts = {
         '/createRazorpayOrder': createRazorpayOrder,
         '/createFeaturedOrder': createFeaturedOrder,
+        '/createListingFeeOrder': createListingFeeOrder,
+        '/verifyListingFeePayment': verifyListingFeePayment,
+        '/submitCampaignRating': submitCampaignRating,
         '/refreshCreatorStats': refreshCreatorStats,
         '/instagramConnectUrl': instagramConnectUrl,
         '/refreshCreatorInstagramStats': refreshCreatorInstagramStats,
@@ -75,7 +87,15 @@ export default {
         );
       }
 
-      const body = await request.json().catch(() => ({}));
+      // The app posts {'data': {...}} (Cloud Functions callable
+      // convention); handlers read the fields directly. Unwrap once
+      // here so every handler sees the plain fields. A raw body with
+      // no 'data' key (smoke tests, curl) passes through unchanged.
+      const raw = await request.json().catch(() => ({}));
+      const body =
+        raw != null && typeof raw === 'object' && 'data' in raw
+          ? raw.data ?? {}
+          : raw;
       // Handlers take (env, db, body, uid); the older ones ignore uid.
       return handler(env, createDb(env), body, uid);
     } catch (e) {
