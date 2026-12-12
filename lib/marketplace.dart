@@ -11,6 +11,8 @@
 
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'creator_logic.dart';
+import 'creator_registration.dart';
 import 'firestore_service.dart';
 import 'models.dart';
 import 'marketplace_models.dart';
@@ -106,6 +108,16 @@ class _BrowsePageState extends State<BrowsePage> {
               tooltip: 'Notifications',
             ),
           ]),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.person_add_outlined),
+            label: const Text('Join as a creator — register or sign in'),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => CreatorAccountPage(onOpen: widget.onOpen),
+              ),
+            ),
+          ),
           const SizedBox(height: 12),
           TextField(
             controller: _search,
@@ -430,6 +442,11 @@ class CreatorProfilePage extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 16),
+                const Text('Verified analytics',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                _VerifiedAnalytics(creator: cr),
+                const SizedBox(height: 16),
                 if (creatorId == 'kya-bro') ...[
                   const Text('Recent viral video',
                       style: TextStyle(fontWeight: FontWeight.bold)),
@@ -537,6 +554,114 @@ class _Stat extends StatelessWidget {
                   color: MarketplaceTheme.muted, fontSize: 12)),
         ]),
       );
+}
+
+/// Public verified-analytics block. A number is shown as verified ONLY
+/// when it came from a live fetch (Instagram Graph API or YouTube Data
+/// API); a typed number is shown with an amber "Self-reported,
+/// unverified" badge, never as verified.
+class _VerifiedAnalytics extends StatelessWidget {
+  final Creator creator;
+  const _VerifiedAnalytics({required this.creator});
+
+  Widget _badge(String label, bool verified) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: verified ? Colors.green.shade100 : Colors.amber.shade100,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            color: verified ? Colors.green.shade900 : Colors.brown.shade700,
+          ),
+        ),
+      );
+
+  Widget _row(String label, String value, Widget badge) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(value,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                Text(label,
+                    style: const TextStyle(
+                        color: MarketplaceTheme.muted, fontSize: 12)),
+              ],
+            ),
+          ),
+          badge,
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final cr = creator;
+    final rows = <Widget>[];
+    if (cr.verifiedMonthViews != null) {
+      rows.add(_row(
+        'Monthly views, last 30 days (impressions via Meta)',
+        formatCompact(cr.verifiedMonthViews!),
+        _badge('Verified via Meta', true),
+      ));
+    } else if (cr.selfReportedMonthViews != null) {
+      rows.add(_row(
+        'Monthly views (what the creator entered)',
+        formatCompact(cr.selfReportedMonthViews!),
+        _badge('Self-reported, unverified', false),
+      ));
+    }
+    if (cr.verifiedFollowers != null) {
+      rows.add(_row(
+        'Followers',
+        formatCompact(cr.verifiedFollowers!),
+        _badge('Verified via Meta', true),
+      ));
+    }
+    if (cr.verifiedMonthImpressions != null) {
+      rows.add(_row(
+        'Impressions, last 30 days',
+        formatCompact(cr.verifiedMonthImpressions!),
+        _badge('Verified via Meta', true),
+      ));
+    }
+    if (cr.youtubeChannelId != null) {
+      if (cr.youtubeSubscribers != null) {
+        rows.add(_row(
+          'YouTube subscribers${cr.youtubeChannelTitle == null ? '' : ' · ${cr.youtubeChannelTitle}'}',
+          formatCompact(cr.youtubeSubscribers!),
+          _badge('Verified via YouTube', true),
+        ));
+      }
+      if (cr.youtubeTotalViews != null) {
+        rows.add(_row(
+          'YouTube total views',
+          formatCompact(cr.youtubeTotalViews!),
+          _badge('Verified via YouTube', true),
+        ));
+      }
+    }
+    if (rows.isEmpty) {
+      return const Card(
+        child: ListTile(
+          title: Text('No verified numbers yet'),
+          subtitle: Text(
+            'The creator has not connected Instagram or YouTube. Numbers they type are shown as self-reported, never as verified.',
+          ),
+        ),
+      );
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(children: rows),
+      ),
+    );
+  }
 }
 
 class _EngagementGrid extends StatelessWidget {
@@ -944,6 +1069,17 @@ class MorePage extends StatelessWidget {
       const Text('More',
           style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
       const SizedBox(height: 12),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.person_outline),
+          title: const Text('Creator account'),
+          subtitle: const Text(
+              'Register as a creator, sign in, see your bookings and manage your profile'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => CreatorAccountPage(onOpen: onOpen))),
+        ),
+      ),
       Card(
         child: ListTile(
           leading: const Icon(Icons.notifications_outlined),

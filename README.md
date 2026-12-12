@@ -350,6 +350,109 @@ one tap. The token is never stored in a document any app can read;
 if Firebase Auth is later added, the `content/*` write rules should
 be tightened as the existing security note describes.
 
+## Creator registration — public app (added 12 Dec 2026)
+
+Anyone can browse and book without signing in. Creators sign in from
+More → Creator account (or Browse → "Join as a creator") and manage
+their own profile from inside the public app.
+
+- **Login options:** Phone OTP, email + verification, Sign in with
+  Google, Continue with Facebook. Instagram connects after the
+  profile exists, from the creator dashboard.
+- **Registration form:** name, desired username (unique — claimed in
+  the `usernames` collection inside the same transaction that saves
+  the profile, and refused by firestore.rules when taken), mobile
+  number, WhatsApp number, Instagram handle, YouTube, Facebook, other
+  social media, portfolio link / website, monthly average views
+  (preset range chips plus a free input). City and category are
+  optional. The profile is stored in `creators/<firebase-uid>` with
+  verification flags for phone, email and Instagram.
+- **Creator dashboard:** after login, one screen shows ALL the
+  creator's bookings from the same `bookings` collection the public
+  booking flow writes — upcoming and past, with the status and payment
+  status of each. Tapping a booking opens its campaign detail. The
+  dashboard also holds Edit profile, Connect Instagram, Refresh
+  Instagram stats, Connect YouTube, and the email-verification
+  resend / re-check actions.
+- **Public creator profile:** the profile screen shows verified
+  analytics live — followers and monthly views fetched from Meta,
+  YouTube subscribers and total views fetched from YouTube — each
+  with a green "Verified via Meta" / "Verified via YouTube" badge. A
+  typed number is shown only with an amber "Self-reported,
+  unverified" badge, never as verified.
+- **How Instagram monthly views are fetched:** a typed handle alone
+  cannot fetch anything. The creator taps Connect Instagram, logs in
+  on Meta in the browser, and grants `instagram_basic` +
+  `instagram_manage_insights`. The Worker callback exchanges the code
+  server-side, resolves the creator's Instagram Business/Creator
+  account through their linked Facebook Page, and stores the
+  long-lived token in `creatorInstagramTokens/<uid>` (rules deny ALL
+  client access). Refresh calls
+  `/{ig-user-id}/insights?metric=reach,impressions&period=day` for
+  the last 30 days and stores the impressions sum as monthly views
+  (impressions are Meta's closest metric to "views") plus the reach
+  sum, with source `instagram_graph` and an update time.
+- **How YouTube stats are fetched:** Sign in with Google requests the
+  `youtube.readonly` scope; the app then calls YouTube Data API v3
+  `channels?part=snippet,statistics&mine=true` with the creator's own
+  OAuth access token (no API key, no server) and stores subscriber
+  count + total views with source YouTube and an update time.
+
+### Phone OTP — read this before promising it to creators
+
+Firebase sends real SMS codes only on the Blaze (paid) plan since
+September 2024. On the free Spark plan this project stays on,
+`verifyPhoneNumber` throws for real numbers (test numbers only); the
+first 10 SMS/day are free only on Blaze, at about $0.07 per SMS to
+India after that. The code is fully implemented and the app says so
+plainly on the phone card — but until the owner enables billing
+(which he has forbidden), phone OTP will not deliver a code. Email,
+Google and Facebook registration work free on Spark today and are
+the working path. Do not enable Blaze to fix this without the
+owner's explicit order.
+
+### Meta + Google setup the owner must still do (browser steps)
+
+The code is done; these console steps need the owner's signed-in
+sessions (a generic agent cannot do them — see the delivery report
+for the exact browser-task brief):
+
+1. **Meta app** (developers.facebook.com, signed in as Sunmughan
+   Swamy): create the app (type Business), add the Instagram
+   product, and set the Valid OAuth Redirect URI to
+   `https://kya-bro-backend.kya-bro.workers.dev/instagramOAuthCallback`.
+   Copy the App ID into `content/settings` → `metaAppId`, and the
+   callback URL into `instagramCallbackUrl`. Set `META_APP_SECRET`
+   as a Worker secret (`wrangler secret put META_APP_SECRET`) and
+   redeploy the Worker (the per-creator endpoints are new code).
+   Permissions the app requests: `instagram_basic`,
+   `instagram_manage_insights`, `pages_show_list`, plus
+   `public_profile` and `email` for Facebook login.
+2. **App Review gate (the real cost — time, not money):** Meta Graph
+   API calls are free, no per-call charge. But Standard Access covers
+   only accounts owned by people with a role on the app. Serving
+   creators the app does not own needs Advanced Access: App Review
+   for `instagram_basic` and `instagram_manage_insights` (screencast
+   per permission) plus business verification of Codeair. Until that
+   passes, only testers added on the Meta app can connect Instagram.
+   The app shows this honestly on the dashboard.
+3. **Google OAuth client** (console.cloud.google.com, signed in as
+   sunmughan@gmail.com, project `kya-bro-booking`): enable YouTube
+   Data API v3, create an OAuth client (Web application), and copy
+   its client ID into `content/settings` → `googleWebClientId`.
+   Default quota is 10,000 units/day per project, free, resetting at
+   midnight Pacific Time; `channels.list` costs 1 unit. The Android
+   OAuth client also needs the app's SHA-1 fingerprint (the CI debug
+   key changes per build — register each build's fingerprint, as with
+   the Firebase fingerprints). Facebook login also needs the key hash
+   registered in the Meta app (App Settings → Basic → Android).
+4. **Deploy:** redeploy the Worker (`wrangler deploy` from `worker/`,
+   or via the Cloudflare connector) and publish the updated
+   `firestore.rules` (`firebase deploy --only firestore:rules`).
+   The v1 `getInstagramConnectUrl` change (insights scope +
+   per-creator pending state) is deploy-ready for whenever the
+   Cloud Functions deploy unblocks.
+
 ## Firebase app status — project exists, deploy pending owner sign-in
 
 The Firebase project **kya-bro-booking** exists: `google-services.json`

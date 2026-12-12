@@ -256,4 +256,81 @@ class FirestoreService {
     final d = await _db.collection('bookings').doc(id).get();
     return d.data();
   }
+
+  // ---- Creator registration (public app) ----
+  /// Raw creator profile document (creators/<uid> for registered
+  /// creators). Null when the signed-in user has not registered yet.
+  static Stream<Map<String, dynamic>?> creatorProfileStream(String uid) =>
+      _db
+          .collection('creators')
+          .doc(uid)
+          .snapshots()
+          .map((d) => d.data());
+
+  static Future<Map<String, dynamic>?> creatorProfileOnce(
+          String uid) async =>
+      (await _db.collection('creators').doc(uid).get()).data();
+
+  /// True when no creator has claimed [username] yet.
+  static Future<bool> isUsernameAvailable(String username) async {
+    final d = await _db.collection('usernames').doc(username).get();
+    return !d.exists;
+  }
+
+  /// Saves a creator profile and claims the username in ONE transaction,
+  /// so two creators can never own the same username. The rules also
+  /// refuse a create when the username doc already exists, so the claim
+  /// holds even if the client is bypassed. When [previousUsername] is
+  /// given and differs, the old claim is released in the same
+  /// transaction, but only when it still belongs to this creator.
+  static Future<void> saveCreatorRegistration({
+    required String uid,
+    required String username,
+    required Map<String, dynamic> data,
+    String? previousUsername,
+  }) async {
+    final claimRef = _db.collection('usernames').doc(username);
+    final creatorRef = _db.collection('creators').doc(uid);
+    await _db.runTransaction((tx) async {
+      final claim = await tx.get(claimRef);
+      if (claim.exists && (claim.data()?['uid'] as String?) != uid) {
+        throw StateError('Username @$username is already taken.');
+      }
+      tx.set(claimRef, {
+        'uid': uid,
+        'username': username,
+        'claimedAt': FieldValue.serverTimestamp(),
+      });
+      tx.set(creatorRef, {
+        ...data,
+        'ownerUid': uid,
+        'username': username,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (previousUsername != null &&
+          previousUsername.isNotEmpty &&
+          previousUsername != username) {
+        final oldRef = _db.collection('usernames').doc(previousUsername);
+        final old = await tx.get(oldRef);
+        if (old.exists && (old.data()?['uid'] as String?) == uid) {
+          tx.delete(oldRef);
+        }
+      }
+    });
+  }
+
+  /// The creator's own bookings, from the SAME bookings collection the
+  /// public booking flow writes — no second store. Single-field query
+  /// only, sorted client-side, so no composite index is needed.
+  static Stream<List<Booking>> creatorBookingsStream(String uid) => _db
+      .collection('bookings')
+      .where('creatorId', isEqualTo: uid)
+      .snapshots()
+      .map((s) => s.docs.map((d) => Booking.fromMap(d.id, d.data())).toList());
+
+  /// Merges verified-analytics fields onto the creator document. Called
+  /// after a live Instagram / YouTube fetch, never with typed numbers.
+  static Future<void> saveCreatorAnalytics(
+          String uid, Map<String, dynamic> fields) =>
+      _db.collection('creators').doc(uid).set(fields, SetOptions(merge: true));
 }

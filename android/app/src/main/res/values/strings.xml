@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Facebook Login (flutter_facebook_auth). Placeholder "0": the real
+         Meta App ID is entered once by the owner in content/settings
+         (metaAppId) and the manifest value is replaced with it when the
+         Meta app exists. The app refuses Facebook login until then, so
+         this placeholder is never used for a real login. -->
+    <string name="facebook_app_id">0</string>
+    <string name="fb_login_protocol_scheme">fb0</string>
+</resources>

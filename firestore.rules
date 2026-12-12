@@ -78,6 +78,21 @@ service cloud.firestore {
     // document content/instagramConnection (covered by the content rule
     // above: connected flag, username, IG user id, expiry — never a token).
     match /adminSecrets/{doc} { allow read: if false; allow write: if false; }
+    // Per-creator Instagram tokens + pending connect states: same rule,
+    // server-only (Worker service account). The creator document holds
+    // only the token-free status + verified numbers.
+    match /creatorInstagramTokens/{uid} { allow read: if false; allow write: if false; }
+    match /instagramPendingStates/{state} { allow read: if false; allow write: if false; }
+    // Username claims (usernames/<lowercase-username> = {uid}).
+    // Create is refused when the doc already exists, so a username can
+    // never be claimed twice — the registration transaction relies on
+    // this. Only the owning creator may release their own claim.
+    match /usernames/{username} {
+      allow read: if true;
+      allow create: if !exists(/databases/$(database)/documents/usernames/$(username));
+      allow update: if false;
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+    }
     // SECURITY NOTE — tighten before wide public distribution: enable
     // Firebase Auth for the admin app and replace the `allow write: if true`
     // lines above with `allow write: if request.auth != null;` (and

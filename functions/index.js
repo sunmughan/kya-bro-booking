@@ -53,7 +53,8 @@ const razorpaySecret = () => process.env.RAZORPAY_SECRET || '';
 const smtpPass = () => process.env.SMTP_PASS || '';
 
 const GRAPH_VERSION = 'v21.0';
-const INSTAGRAM_SCOPES = 'instagram_basic,pages_show_list';
+const INSTAGRAM_SCOPES =
+  'instagram_basic,instagram_manage_insights,pages_show_list';
 
 const TEST_RECIPIENT_FALLBACK = 'sunmughan@gmail.com';
 
@@ -260,7 +261,12 @@ exports.sendTestMail = functions.https.onCall(async (data) => {
 // Builds the official Facebook OAuth login URL. The Meta App ID is a
 // public identifier (not a secret) and the callback URL is the deployed
 // worker URL — both owner-entered once in the admin Instagram setup.
-exports.getInstagramConnectUrl = functions.https.onCall(async () => {
+// With [data.creatorUid] the URL is for one creator's connect: the
+// pending state is stored in instagramPendingStates/{state} with the
+// creator uid, and the Worker callback stores that creator's token
+// server-side. Without it, the legacy owner flow is used (pendingState
+// in content/instagramConnection).
+exports.getInstagramConnectUrl = functions.https.onCall(async (data) => {
   const settings = await getSettings();
   const appId = (settings.metaAppId || '').trim();
   const callbackUrl = (settings.instagramCallbackUrl || '').trim();
@@ -273,7 +279,15 @@ exports.getInstagramConnectUrl = functions.https.onCall(async () => {
   // CSRF state: random, stored server-side in the status doc, checked
   // by the callback. It is not a token and grants nothing on its own.
   const state = crypto.randomBytes(16).toString('hex');
-  await setInstagramStatus({pendingState: state});
+  const creatorUid = (data && data.creatorUid) || null;
+  if (creatorUid) {
+    await db
+      .collection('instagramPendingStates')
+      .doc(state)
+      .set({creatorUid, createdAt: FieldValue.serverTimestamp()});
+  } else {
+    await setInstagramStatus({pendingState: state});
+  }
   const params = new URLSearchParams({
     client_id: appId,
     redirect_uri: callbackUrl,

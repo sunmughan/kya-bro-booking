@@ -7,6 +7,8 @@
 //   POST /createRazorpayOrder   {bookingId}            -> {orderId, keyId, amount}
 //   POST /createFeaturedOrder   {creatorId, planId}    -> {orderId, keyId, amount}
 //   POST /refreshCreatorStats   {}                     -> {status, ...}
+//   POST /instagramConnectUrl   {creatorUid}           -> {result: {url}}
+//   POST /refreshCreatorInstagramStats {creatorUid}     -> {result: {status, ...}}
 //   GET  /instagramOAuthCallback?code=&state=          -> HTML result page
 //
 // Auth: every POST requires `Authorization: Bearer <Firebase ID token>`,
@@ -22,6 +24,8 @@ import {createDb} from './firestore.js';
 import {createRazorpayOrder, createFeaturedOrder} from './razorpay.js';
 import {
   refreshCreatorStats,
+  refreshCreatorInstagramStats,
+  instagramConnectUrl,
   instagramOAuthCallback,
 } from './instagram.js';
 
@@ -43,6 +47,8 @@ export default {
         '/createRazorpayOrder': createRazorpayOrder,
         '/createFeaturedOrder': createFeaturedOrder,
         '/refreshCreatorStats': refreshCreatorStats,
+        '/instagramConnectUrl': instagramConnectUrl,
+        '/refreshCreatorInstagramStats': refreshCreatorInstagramStats,
       };
       const handler = request.method === 'POST' ? posts[path] : undefined;
       if (!handler) {
@@ -62,10 +68,10 @@ export default {
           'Missing or invalid Firebase ID token.',
         );
       }
-      void uid; // Verified; the handlers do not need the uid (same as before).
 
       const body = await request.json().catch(() => ({}));
-      return handler(env, createDb(env), body);
+      // Handlers take (env, db, body, uid); the older ones ignore uid.
+      return handler(env, createDb(env), body, uid);
     } catch (e) {
       console.error('worker error', e);
       return err(500, 'internal', 'Internal error.');

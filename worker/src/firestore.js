@@ -185,5 +185,15 @@ export function createDb(env) {
         throw new Error(`Firestore write failed: HTTP ${res.status}`);
       }
     },
+
+    async deleteDoc(collection, docId) {
+      const res = await authed(
+        `/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`,
+        {method: 'DELETE'},
+      );
+      if (!res.ok && res.status !== 404) {
+        throw new Error(`Firestore delete failed: HTTP ${res.status}`);
+      }
+    },
   };
 }

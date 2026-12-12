@@ -227,6 +227,34 @@ class Creator {
   final int? weekViews, weekLikes, weekComments, weekShares;
   final int? monthViews, monthLikes, monthComments, monthShares;
   final DateTime? createdAt;
+  // ---- Creator registration (public app) ----
+  // Identity the creator registered with. [ownerUid] is the Firebase uid;
+  // registered creators use their uid as the document id. [username] is
+  // the unique desired username (lowercase, no '@'), claimed in the
+  // `usernames` collection. Social fields are what the creator typed;
+  // [portfolioUrl] is the portfolio link / website, when given.
+  final String? ownerUid, username;
+  final String? whatsapp, youtube, facebook, otherSocial, portfolioUrl;
+  // Verification status. Phone/email come from Firebase Auth; Instagram
+  // and YouTube are true only after a live connect + stats fetch.
+  final bool phoneVerified, emailVerified;
+  final bool instagramConnected;
+  final String? instagramUsername, instagramConnectedAt, instagramIgUserId;
+  // Verified analytics: written ONLY by a live fetch (Instagram Graph
+  // API via the Worker, or YouTube Data API after Google sign-in).
+  // [verifiedFollowersSource] / [verifiedMonthViewsSource] are
+  // 'instagram_graph' or 'youtube'. Null = never verified live.
+  final int? verifiedFollowers;
+  final String? verifiedFollowersSource;
+  final int? verifiedMonthViews, verifiedMonthImpressions;
+  final String? verifiedMonthViewsSource, verifiedAnalyticsUpdatedAt;
+  // Self-reported monthly views from the registration form (preset or
+  // free input). Shown only with a "Self-reported, unverified" badge.
+  final int? selfReportedMonthViews;
+  final String? selfReportedMonthViewsLabel;
+  // YouTube channel, fetched live after Sign in with Google.
+  final String? youtubeChannelId, youtubeChannelTitle, youtubeUpdatedAt;
+  final int? youtubeSubscribers, youtubeTotalViews;
 
   const Creator({
     required this.id,
@@ -254,6 +282,32 @@ class Creator {
     this.monthComments,
     this.monthShares,
     this.createdAt,
+    this.ownerUid,
+    this.username,
+    this.whatsapp,
+    this.youtube,
+    this.facebook,
+    this.otherSocial,
+    this.portfolioUrl,
+    this.phoneVerified = false,
+    this.emailVerified = false,
+    this.instagramConnected = false,
+    this.instagramUsername,
+    this.instagramConnectedAt,
+    this.instagramIgUserId,
+    this.verifiedFollowers,
+    this.verifiedFollowersSource,
+    this.verifiedMonthViews,
+    this.verifiedMonthImpressions,
+    this.verifiedMonthViewsSource,
+    this.verifiedAnalyticsUpdatedAt,
+    this.selfReportedMonthViews,
+    this.selfReportedMonthViewsLabel,
+    this.youtubeChannelId,
+    this.youtubeChannelTitle,
+    this.youtubeUpdatedAt,
+    this.youtubeSubscribers,
+    this.youtubeTotalViews,
   });
 
   factory Creator.fromMap(String id, Map<String, dynamic> m) => Creator(
@@ -282,6 +336,36 @@ class Creator {
         monthComments: (m['monthComments'] as num?)?.toInt(),
         monthShares: (m['monthShares'] as num?)?.toInt(),
         createdAt: (m['createdAt'] as Timestamp?)?.toDate(),
+        ownerUid: m['ownerUid'] as String?,
+        username: m['username'] as String?,
+        whatsapp: m['whatsapp'] as String?,
+        youtube: m['youtube'] as String?,
+        facebook: m['facebook'] as String?,
+        otherSocial: m['otherSocial'] as String?,
+        portfolioUrl: m['portfolioUrl'] as String?,
+        phoneVerified: m['phoneVerified'] == true,
+        emailVerified: m['emailVerified'] == true,
+        instagramConnected: m['instagramConnected'] == true,
+        instagramUsername: m['instagramUsername'] as String?,
+        instagramConnectedAt: m['instagramConnectedAt'] as String?,
+        instagramIgUserId: m['instagramIgUserId'] as String?,
+        verifiedFollowers: (m['verifiedFollowers'] as num?)?.toInt(),
+        verifiedFollowersSource: m['verifiedFollowersSource'] as String?,
+        verifiedMonthViews: (m['verifiedMonthViews'] as num?)?.toInt(),
+        verifiedMonthImpressions:
+            (m['verifiedMonthImpressions'] as num?)?.toInt(),
+        verifiedMonthViewsSource: m['verifiedMonthViewsSource'] as String?,
+        verifiedAnalyticsUpdatedAt:
+            m['verifiedAnalyticsUpdatedAt'] as String?,
+        selfReportedMonthViews:
+            (m['selfReportedMonthViews'] as num?)?.toInt(),
+        selfReportedMonthViewsLabel:
+            m['selfReportedMonthViewsLabel'] as String?,
+        youtubeChannelId: m['youtubeChannelId'] as String?,
+        youtubeChannelTitle: m['youtubeChannelTitle'] as String?,
+        youtubeUpdatedAt: m['youtubeUpdatedAt'] as String?,
+        youtubeSubscribers: (m['youtubeSubscribers'] as num?)?.toInt(),
+        youtubeTotalViews: (m['youtubeTotalViews'] as num?)?.toInt(),
       );
 
   bool get isEmpty => displayName.isEmpty && creatorName.isEmpty;

@@ -97,22 +97,32 @@ class AppSettings {
   // Instagram"); the admin app uses them to build the OAuth login URL.
   // The token itself never passes through this document.
   final String? metaAppId, instagramCallbackUrl;
+  // Google OAuth web client id (public identifier, NOT a secret). The
+  // owner copies it from the Firebase console (Project settings) or the
+  // Google Cloud console (OAuth 2.0 Client IDs, Web application) into
+  // content/settings. Sign in with Google needs it on Android because
+  // no google-services.json is bundled in this repo.
+  final String? googleWebClientId;
   const AppSettings({
     required this.nextDayMultiplier,
     this.razorpayKeyId,
     this.metaAppId,
     this.instagramCallbackUrl,
+    this.googleWebClientId,
   });
   factory AppSettings.fromMap(Map<String, dynamic> m) {
     final v = (m['nextDayMultiplier'] as num?)?.toDouble() ?? 1.25;
     final key = (m['razorpayKeyId'] as String?)?.trim();
     final appId = (m['metaAppId'] as String?)?.trim();
     final cb = (m['instagramCallbackUrl'] as String?)?.trim();
+    final webClient = (m['googleWebClientId'] as String?)?.trim();
     return AppSettings(
       nextDayMultiplier: v < 1.25 || v > 1.30 ? 1.25 : v,
       razorpayKeyId: key == null || key.isEmpty ? null : key,
       metaAppId: appId == null || appId.isEmpty ? null : appId,
       instagramCallbackUrl: cb == null || cb.isEmpty ? null : cb,
+      googleWebClientId:
+          webClient == null || webClient.isEmpty ? null : webClient,
     );
   }
 }

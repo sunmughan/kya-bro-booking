@@ -96,7 +96,24 @@ globalThis.fetch = async (url, opts = {}) => {
       if (docPath === 'content/instagramConnection') {
         return json(200, fsDoc('content', 'instagramConnection', {pendingState: 'state-abc'}));
       }
+      if (docPath === 'creatorInstagramTokens/uid-1') {
+        return json(200, fsDoc('creatorInstagramTokens', 'uid-1', {
+          token: 'creator-tok',
+          igUserId: 'ig1',
+          username: 'creator_one',
+          expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        }));
+      }
+      if (docPath === 'instagramPendingStates/state-creator') {
+        return json(200, fsDoc('instagramPendingStates', 'state-creator', {
+          creatorUid: 'creator-1',
+          createdAt: new Date().toISOString(),
+        }));
+      }
       return json(404, {error: {code: 404, message: 'Not found'}});
+    }
+    if (method === 'DELETE') {
+      return json(200, {});
     }
     if (method === 'PATCH') {
       const body = JSON.parse(opts.body);
@@ -121,6 +138,15 @@ globalThis.fetch = async (url, opts = {}) => {
     }
     if (u.pathname.endsWith('/me/accounts')) {
       return json(200, {data: [{id: 'page1', name: 'P', instagram_business_account: {id: 'ig1', username: '_kya_bro_'}}]});
+    }
+    if (u.pathname.endsWith('/ig1/insights')) {
+      return json(200, {data: [
+        {name: 'reach', period: 'day', values: [{value: 100, end_time: '2026-12-11T00:00:00+0000'}, {value: 200, end_time: '2026-12-12T00:00:00+0000'}]},
+        {name: 'impressions', period: 'day', values: [{value: 1000, end_time: '2026-12-11T00:00:00+0000'}, {value: 2000, end_time: '2026-12-12T00:00:00+0000'}]},
+      ]});
+    }
+    if (u.pathname.endsWith('/ig1')) {
+      return json(200, {id: 'ig1', username: 'creator_one', followers_count: 5000, media_count: 120});
     }
     return text(404, 'not found');
   }
@@ -246,6 +272,29 @@ r = await call('/instagramOAuthCallback?code=code123&state=state-abc');
 check('callback success -> Instagram connected page', r.status === 200 && r.text.includes('Instagram connected') && r.text.includes('@_kya_bro_'));
 check('long-lived token stored in adminSecrets/instagram', patches['adminSecrets/instagram'] && patches['adminSecrets/instagram'].token === 'long-lived' && patches['adminSecrets/instagram'].igUserId === 'ig1' && patches['adminSecrets/instagram'].source === 'facebook_login');
 check('status marked connected with username', patches['content/instagramConnection'] && patches['content/instagramConnection'].connected === true && patches['content/instagramConnection'].username === '_kya_bro_');
+
+// per-creator Instagram connect URL: another creator -> 403, own uid -> 200
+r = await call('/instagramConnectUrl', {method: 'POST', token: goodToken, body: {data: {creatorUid: 'someone-else'}}});
+check('connect url for another creator -> 403', r.status === 403);
+r = await call('/instagramConnectUrl', {method: 'POST', token: goodToken, body: {data: {creatorUid: 'uid-1'}}});
+check('connect url for own uid -> 200 facebook oauth url with insights scope', r.status === 200 && typeof r.json.result.url === 'string' && r.json.result.url.includes('facebook.com/v21.0/dialog/oauth') && r.json.result.url.includes('instagram_manage_insights'));
+const pendingKey = Object.keys(patches).find((k) => k.startsWith('instagramPendingStates/'));
+check('connect url stored pending state for uid-1', pendingKey !== undefined && patches[pendingKey].creatorUid === 'uid-1');
+
+// per-creator refresh: another creator -> 403, no token -> needs_token, happy path -> verified numbers
+r = await call('/refreshCreatorInstagramStats', {method: 'POST', token: goodToken, body: {data: {creatorUid: 'someone-else'}}});
+check('creator refresh for another creator -> 403', r.status === 403);
+r = await call('/refreshCreatorInstagramStats', {method: 'POST', token: makeIdToken({sub: 'no-token-uid'}), body: {data: {creatorUid: 'no-token-uid'}}});
+check('creator refresh with no token -> needs_token', r.status === 200 && r.json.result.status === 'needs_token');
+r = await call('/refreshCreatorInstagramStats', {method: 'POST', token: goodToken, body: {data: {creatorUid: 'uid-1'}}});
+check('creator refresh -> ok monthlyViews 3000 reach 300', r.status === 200 && r.json.result.status === 'ok' && r.json.result.monthlyViews === 3000 && r.json.result.monthlyReach === 300 && r.json.result.followersCount === 5000);
+check('creator doc patched with verified numbers', patches['creators/uid-1'] && patches['creators/uid-1'].verifiedMonthViews === 3000 && patches['creators/uid-1'].verifiedFollowers === 5000 && patches['creators/uid-1'].verifiedMonthViewsSource === 'instagram_graph');
+
+// per-creator callback: pending state -> token stored per creator + creator doc patched
+r = await call('/instagramOAuthCallback?code=code123&state=state-creator');
+check('creator callback -> Instagram connected page', r.status === 200 && r.text.includes('Instagram connected') && r.text.includes('@_kya_bro_'));
+check('creator token stored per creator', patches['creatorInstagramTokens/creator-1'] && patches['creatorInstagramTokens/creator-1'].token === 'long-lived' && patches['creatorInstagramTokens/creator-1'].igUserId === 'ig1');
+check('creator doc marked connected', patches['creators/creator-1'] && patches['creators/creator-1'].instagramConnected === true && patches['creators/creator-1'].instagramUsername === '_kya_bro_');
 
 // unknown route -> 404
 r = await call('/nope', {method: 'GET', token: goodToken});
