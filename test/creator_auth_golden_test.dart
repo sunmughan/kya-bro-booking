@@ -11,12 +11,23 @@ import 'package:kya_bro_booking/marketplace_theme.dart';
 /// when Google sign-in is not configured — the button is disabled with a
 /// small note instead.
 ///
-/// Real Roboto + Material icons are loaded so the goldens show real text,
-/// not the Ahem placeholder blocks flutter_test uses by default.
+/// Real Roboto + a 6-glyph MaterialIcons subset are loaded from
+/// test/fonts (bundled with the repo so CI can load them too) so the
+/// goldens show real text, not the Ahem placeholder blocks flutter_test
+/// uses by default.
 void main() {
   setUpAll(() async {
-    final fontsDir =
-        '/home/hatch/workspace/flutter-sdk/bin/cache/artifacts/material_fonts';
+    // flutter test runs with CWD = package root; Platform.script points
+    // at the compiled test entrypoint under the package root. Try both.
+    final candidates = <String>[
+      '${Directory.current.path}/test/fonts',
+      '${File(Platform.script.toFilePath()).parent.path}/test/fonts',
+      '${File(Platform.script.toFilePath()).parent.path}/fonts',
+    ];
+    final fontsDir = candidates.firstWhere(
+      (dir) => File('$dir/Roboto-Regular.ttf').existsSync(),
+      orElse: () => candidates.first,
+    );
     Future<ByteData> loadFont(String name) =>
         File('$fontsDir/$name').readAsBytes().then(
               (bytes) => ByteData.view(bytes.buffer),
@@ -26,7 +37,7 @@ void main() {
     final robotoBold = FontLoader('Roboto')..addFont(loadFont('Roboto-Bold.ttf'));
     await robotoBold.load();
     final icons = FontLoader('MaterialIcons')
-      ..addFont(loadFont('MaterialIcons-Regular.otf'));
+      ..addFont(loadFont('MaterialIcons-subset.otf'));
     await icons.load();
   });
   Widget wrap(Widget child) => MaterialApp(
