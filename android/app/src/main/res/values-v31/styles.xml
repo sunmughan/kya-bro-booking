@@ -11,7 +11,10 @@
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="android:windowSplashScreenAnimationDuration">1000</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@color/splash_background</item>
-        <item name="android:postSplashScreenTheme">@style/NormalTheme</item>
+        <!-- No postSplashScreenTheme here: it is not a framework
+             attribute (it belongs to the AndroidX splash library),
+             and Flutter already switches to NormalTheme after the
+             first frame via the NormalTheme meta-data in the manifest. -->
         <item name="android:windowBackground">@drawable/launch_background</item>
     </style>
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
