@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'animations.dart';
 import 'campaigns_ui.dart';
 import 'config.dart';
 import 'device_calendar_service.dart';
@@ -68,7 +69,7 @@ class KyaBroApp extends StatelessWidget {
   const KyaBroApp({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Kya Bro Booking',
+        title: 'हमर Creators',
         theme: MarketplaceTheme.theme,
         navigatorKey: appNavigatorKey,
         home: const BrandedSplash(child: HomeShell()),
@@ -150,7 +151,7 @@ class _HomeShellState extends State<HomeShell> {
       MorePage(onOpen: openScreen),
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('Kya Bro')),
+      appBar: AppBar(title: const Text('हमर Creators')),
       body: Column(children: [
         if (!FirestoreService.available)
           Container(
@@ -162,7 +163,12 @@ class _HomeShellState extends State<HomeShell> {
               style: TextStyle(fontSize: 13, color: Colors.black87),
             ),
           ),
-        Expanded(child: pages[_tab]),
+        Expanded(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 250),
+            child: Container(key: ValueKey(_tab), child: pages[_tab]),
+          ),
+        ),
       ]),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _tab,
@@ -349,99 +355,141 @@ class _BookingPageState extends State<BookingPage> {
                     final dayKey = '${_slotDay.year}-${_slotDay.month.toString().padLeft(2, '0')}-${_slotDay.day.toString().padLeft(2, '0')}';
                     final dayBlocked = blocked.contains(dayKey);
                     return ListView(padding: const EdgeInsets.all(16), children: [
-                      const Text('Booking type', style: TextStyle(fontWeight: FontWeight.bold)),
-                      Wrap(spacing: 8, children: ['Story', 'Video', 'Post', 'Carousel'].map((t) => ChoiceChip(label: Text(t), selected: _type == t, onSelected: (_) => setState(() => _type = t))).toList()),
-                      if (_type == 'Story') ...[
-                        const SizedBox(height: 12),
-                        Row(children: [
-                          const Text('How many stories: '),
-                          IconButton(icon: const Icon(Icons.remove), onPressed: _storyCount > 1 ? () => setState(() => _storyCount--) : null),
-                          Text('$_storyCount'),
-                          IconButton(icon: const Icon(Icons.add), onPressed: () => setState(() => _storyCount++)),
+                      FadeSlideIn(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const Text('Booking type', style: TextStyle(fontWeight: FontWeight.bold)),
+                          Wrap(spacing: 8, children: ['Story', 'Video', 'Post', 'Carousel'].map((t) => ChoiceChip(label: Text(t), selected: _type == t, onSelected: (_) => setState(() => _type = t))).toList()),
                         ]),
-                      ],
-                      if (_type == 'Video') ...[
-                        const SizedBox(height: 12),
-                        const Text('Video duration', style: TextStyle(fontWeight: FontWeight.bold)),
-                        Wrap(spacing: 8, children: [30, 45, 60].map((d) => ChoiceChip(label: Text('${d}s'), selected: _duration == d, onSelected: (_) => setState(() => _duration = d))).toList()),
-                      ],
-                      const SizedBox(height: 12),
-                      const Text('Package', style: TextStyle(fontWeight: FontWeight.bold)),
-                      Wrap(spacing: 8, children: [
-                        ChoiceChip(label: const Text('No package'), selected: _package == null, onSelected: (_) => setState(() => _package = null)),
-                        ChoiceChip(label: const Text('Weekly'), selected: _package == 'Weekly', onSelected: (_) => setState(() => _package = 'Weekly')),
-                        ChoiceChip(label: const Text('Monthly'), selected: _package == 'Monthly', onSelected: (_) => setState(() => _package = 'Monthly')),
-                      ]),
-                      const SizedBox(height: 12),
-                      TextField(controller: _name, decoration: const InputDecoration(labelText: 'Your name', border: OutlineInputBorder())),
-                      const SizedBox(height: 12),
-                      TextField(controller: _purpose, decoration: const InputDecoration(labelText: 'Business / purpose', border: OutlineInputBorder())),
-                      const SizedBox(height: 16),
-                      const Text('Pick a day and time (booked slots are greyed and cannot be selected)', style: TextStyle(fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 8),
-                      Row(children: [
-                        Expanded(child: Text('Day: $dayKey${dayBlocked ? ' (blocked by owner)' : ''}')),
-                        TextButton(
-                          onPressed: () async {
-                            final picked = await showDatePicker(context: context, initialDate: _slotDay, firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 60)));
-                            if (picked != null) setState(() { _slotDay = picked; _slotTime = null; });
-                          },
-                          child: const Text('Change day'),
-                        ),
-                      ]),
-                      if (dayBlocked)
-                        const Text('This day is blocked by the owner. Pick another day.', style: TextStyle(color: Colors.red))
-                      else
-                        Wrap(spacing: 8, runSpacing: 8, children: _daySlots.map((t) {
-                          final slot = byTime[t];
-                          final occupied = slot != null && !slot.bookable;
-                          final selected = _slotTime == t;
-                          return ChoiceChip(
-                            label: Text(occupied ? '$t (booked)' : t),
-                            selected: selected,
-                            selectedColor: Colors.deepOrange.shade200,
-                            disabledColor: Colors.grey.shade300,
-                            onSelected: occupied ? null : (_) => setState(() => _slotTime = t),
-                          );
-                        }).toList()),
-                      const SizedBox(height: 16),
-                      Row(children: [
-                        Expanded(child: Text(_deliveryDue == null ? 'Delivery needed by: not set' : 'Delivery needed by: ${_deliveryDue.toString()}')),
-                        TextButton(
-                          onPressed: () async {
-                            final d = await showDatePicker(context: context, initialDate: DateTime.now().add(const Duration(days: 3)), firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 60)));
-                            if (d == null) return;
-                            final tod = await showTimePicker(context: context, initialTime: const TimeOfDay(hour: 18, minute: 0));
-                            if (tod == null) return;
-                            setState(() => _deliveryDue = DateTime(d.year, d.month, d.day, tod.hour, tod.minute));
-                          },
-                          child: const Text('Set delivery'),
-                        ),
-                      ]),
-                      const SizedBox(height: 12),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            const Text('Price breakdown', style: TextStyle(fontWeight: FontWeight.bold)),
-                            Text('Base price: ${base == null ? 'TBD (set by owner)' : base.toStringAsFixed(0)}'),
-                            if (urgency != null) ...[
-                              Text('Urgency tier: ${urgency.tierName}'),
-                              Text('Multiplier: ${urgency.multiplier}x'),
-                              Text('Formula: ${urgency.formula}'),
-                              Text('Total: ${total == null ? 'TBD until a base price is set' : total.toStringAsFixed(0)}'),
-                            ] else
-                              const Text('Set a delivery time to see the urgency tier.'),
+                      ),
+                      if (_type == 'Story') FadeSlideIn(
+                        delayMs: 60,
+                        child: Column(children: [
+                          const SizedBox(height: 12),
+                          Row(children: [
+                            const Text('How many stories: '),
+                            IconButton(icon: const Icon(Icons.remove), onPressed: _storyCount > 1 ? () => setState(() => _storyCount--) : null),
+                            Text('$_storyCount'),
+                            IconButton(icon: const Icon(Icons.add), onPressed: () => setState(() => _storyCount++)),
                           ]),
-                        ),
+                        ]),
                       ),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed: _submitting || dayBlocked ? null : () => _submit(plans, mult),
-                        child: Text(_submitting ? 'Booking…' : 'Confirm booking'),
+                      if (_type == 'Video') FadeSlideIn(
+                        delayMs: 60,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const SizedBox(height: 12),
+                          const Text('Video duration', style: TextStyle(fontWeight: FontWeight.bold)),
+                          Wrap(spacing: 8, children: [30, 45, 60].map((d) => ChoiceChip(label: Text('${d}s'), selected: _duration == d, onSelected: (_) => setState(() => _duration = d))).toList()),
+                        ]),
                       ),
-                      const SizedBox(height: 8),
-                      const Text('Payment: if no Razorpay key is configured, the booking is saved as pending payment and the owner confirms it. No payment is faked.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                      FadeSlideIn(
+                        delayMs: 120,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const SizedBox(height: 12),
+                          const Text('Package', style: TextStyle(fontWeight: FontWeight.bold)),
+                          Wrap(spacing: 8, children: [
+                            ChoiceChip(label: const Text('No package'), selected: _package == null, onSelected: (_) => setState(() => _package = null)),
+                            ChoiceChip(label: const Text('Weekly'), selected: _package == 'Weekly', onSelected: (_) => setState(() => _package = 'Weekly')),
+                            ChoiceChip(label: const Text('Monthly'), selected: _package == 'Monthly', onSelected: (_) => setState(() => _package = 'Monthly')),
+                          ]),
+                        ]),
+                      ),
+                      FadeSlideIn(
+                        delayMs: 180,
+                        child: Column(children: [
+                          const SizedBox(height: 12),
+                          TextField(controller: _name, decoration: const InputDecoration(labelText: 'Your name', border: OutlineInputBorder())),
+                          const SizedBox(height: 12),
+                          TextField(controller: _purpose, decoration: const InputDecoration(labelText: 'Business / purpose', border: OutlineInputBorder())),
+                        ]),
+                      ),
+                      FadeSlideIn(
+                        delayMs: 240,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const SizedBox(height: 16),
+                          const Text('Pick a day and time (booked slots are greyed and cannot be selected)', style: TextStyle(fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 8),
+                          Row(children: [
+                            Expanded(child: Text('Day: $dayKey${dayBlocked ? ' (blocked by owner)' : ''}')),
+                            TextButton(
+                              onPressed: () async {
+                                final picked = await showDatePicker(context: context, initialDate: _slotDay, firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 60)));
+                                if (picked != null) setState(() { _slotDay = picked; _slotTime = null; });
+                              },
+                              child: const Text('Change day'),
+                            ),
+                          ]),
+                          if (dayBlocked)
+                            const Text('This day is blocked by the owner. Pick another day.', style: TextStyle(color: Colors.red))
+                          else
+                            Wrap(spacing: 8, runSpacing: 8, children: _daySlots.map((t) {
+                              final slot = byTime[t];
+                              final occupied = slot != null && !slot.bookable;
+                              final selected = _slotTime == t;
+                              return ChoiceChip(
+                                label: Text(occupied ? '$t (booked)' : t),
+                                selected: selected,
+                                selectedColor: Colors.deepOrange.shade200,
+                                disabledColor: Colors.grey.shade300,
+                                onSelected: occupied ? null : (_) => setState(() => _slotTime = t),
+                              );
+                            }).toList()),
+                        ]),
+                      ),
+                      FadeSlideIn(
+                        delayMs: 300,
+                        child: Column(children: [
+                          const SizedBox(height: 16),
+                          Row(children: [
+                            Expanded(child: Text(_deliveryDue == null ? 'Delivery needed by: not set' : 'Delivery needed by: ${_deliveryDue.toString()}')),
+                            TextButton(
+                              onPressed: () async {
+                                final d = await showDatePicker(context: context, initialDate: DateTime.now().add(const Duration(days: 3)), firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 60)));
+                                if (d == null) return;
+                                final tod = await showTimePicker(context: context, initialTime: const TimeOfDay(hour: 18, minute: 0));
+                                if (tod == null) return;
+                                setState(() => _deliveryDue = DateTime(d.year, d.month, d.day, tod.hour, tod.minute));
+                              },
+                              child: const Text('Set delivery'),
+                            ),
+                          ]),
+                        ]),
+                      ),
+                      FadeSlideIn(
+                        delayMs: 360,
+                        child: Column(children: [
+                          const SizedBox(height: 12),
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                const Text('Price breakdown', style: TextStyle(fontWeight: FontWeight.bold)),
+                                Text('Base price: ${base == null ? 'TBD (set by owner)' : base.toStringAsFixed(0)}'),
+                                if (urgency != null) ...[
+                                  Text('Urgency tier: ${urgency.tierName}'),
+                                  Text('Multiplier: ${urgency.multiplier}x'),
+                                  Text('Formula: ${urgency.formula}'),
+                                  Text('Total: ${total == null ? 'TBD until a base price is set' : total.toStringAsFixed(0)}'),
+                                ] else
+                                  const Text('Set a delivery time to see the urgency tier.'),
+                              ]),
+                            ),
+                          ),
+                        ]),
+                      ),
+                      FadeSlideIn(
+                        delayMs: 420,
+                        child: Column(children: [
+                          const SizedBox(height: 16),
+                          AnimatedPress(
+                            child: FilledButton(
+                              onPressed: _submitting || dayBlocked ? null : () => _submit(plans, mult),
+                              child: Text(_submitting ? 'Booking…' : 'Confirm booking'),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text('Payment: if no Razorpay key is configured, the booking is saved as pending payment and the owner confirms it. No payment is faked.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                        ]),
+                      ),
                     ]);
                   },
                 );
@@ -614,30 +662,44 @@ class _ConfirmationPageState extends State<ConfirmationPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Booking summary')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        Text('Booking saved: ${widget.bookingId}', style: const TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        Text('Name: ${widget.name}'),
-        Text('Type: ${widget.type}${widget.storyCount != null ? ' x ${widget.storyCount}' : ''}${widget.durationSeconds != null ? ' (${widget.durationSeconds}s)' : ''}'),
-        if (widget.packageKind != null) Text('Package: ${widget.packageKind}'),
-        Text('Slot: ${widget.slotStart}'),
-        Text('Delivery needed by: ${widget.deliveryDue}'),
-        Text('Urgency: ${widget.urgency.tierName} (${widget.urgency.multiplier}x)'),
-        Text('Formula: ${widget.urgency.formula}'),
-        Text('Base price: ${widget.basePrice == null ? 'TBD (set by owner)' : widget.basePrice.toString()}'),
-        Text('Total: ${widget.totalPrice == null ? 'TBD until a base price is set' : widget.totalPrice.toString()}'),
-        const SizedBox(height: 8),
-        Row(children: [
-          Expanded(child: Text('Payment status: $_paymentStatus', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold))),
-          TextButton(onPressed: _refreshPaymentStatus, child: const Text('Refresh')),
-        ]),
-        if (_paymentNote != null) Text(_paymentNote!, style: const TextStyle(fontSize: 13)),
-        const SizedBox(height: 16),
-        FilledButton(
-          onPressed: _paying ? null : _pay,
-          child: const Text('Pay now (Razorpay)'),
+        FadeSlideIn(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Booking saved: ${widget.bookingId}', style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text('Name: ${widget.name}'),
+            Text('Type: ${widget.type}${widget.storyCount != null ? ' x ${widget.storyCount}' : ''}${widget.durationSeconds != null ? ' (${widget.durationSeconds}s)' : ''}'),
+            if (widget.packageKind != null) Text('Package: ${widget.packageKind}'),
+            Text('Slot: ${widget.slotStart}'),
+            Text('Delivery needed by: ${widget.deliveryDue}'),
+            Text('Urgency: ${widget.urgency.tierName} (${widget.urgency.multiplier}x)'),
+            Text('Formula: ${widget.urgency.formula}'),
+            Text('Base price: ${widget.basePrice == null ? 'TBD (set by owner)' : widget.basePrice.toString()}'),
+            Text('Total: ${widget.totalPrice == null ? 'TBD until a base price is set' : widget.totalPrice.toString()}'),
+          ]),
         ),
-        const SizedBox(height: 8),
-        OutlinedButton(
+        FadeSlideIn(
+          delayMs: 80,
+          child: Column(children: [
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(child: Text('Payment status: $_paymentStatus', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold))),
+              TextButton(onPressed: _refreshPaymentStatus, child: const Text('Refresh')),
+            ]),
+            if (_paymentNote != null) Text(_paymentNote!, style: const TextStyle(fontSize: 13)),
+          ]),
+        ),
+        FadeSlideIn(
+          delayMs: 160,
+          child: Column(children: [
+            const SizedBox(height: 16),
+            AnimatedPress(
+              child: FilledButton(
+                onPressed: _paying ? null : _pay,
+                child: const Text('Pay now (Razorpay)'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
           onPressed: () async {
             if (widget.totalPrice == null) {
               ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Total is TBD until the owner sets a price. Payment opens once a price exists.')));
@@ -667,7 +729,7 @@ class _ConfirmationPageState extends State<ConfirmationPage> {
         OutlinedButton(
           onPressed: () async {
             final ok = await DeviceCalendarService().addConfirmedBooking(
-              title: 'Kya Bro booking: ${widget.type}',
+              title: 'हमर Creators booking: ${widget.type}',
               start: widget.slotStart,
               end: widget.slotStart.add(const Duration(hours: 1)),
               description: 'Booking ${widget.bookingId} for ${widget.name}. Delivery by ${widget.deliveryDue}.',
@@ -679,6 +741,8 @@ class _ConfirmationPageState extends State<ConfirmationPage> {
         if (_calendarNote != null) Text(_calendarNote!),
         const SizedBox(height: 12),
         const Text('Email note: an email to Himanshu is sent by a server-side sender (see README). Until that backend step is done, this summary is shown here for manual sending. No email is claimed as sent from the app itself.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+          ]),
+        ),
       ]),
     );
   }

@@ -24,12 +24,12 @@ void main() {
       final uri = buildUpiUri(
         upiId: 'creator@okhdfcbank',
         amount: 499,
-        note: 'Kya Bro booking abc',
+        note: 'हमर Creators booking abc',
       );
       expect(
         uri,
         'upi://pay?pa=creator%40okhdfcbank&pn=Kya%20Bro%20creator'
-        '&am=499.00&cu=INR&tn=Kya%20Bro%20booking%20abc',
+        '&am=499.00&cu=INR&tn=%E0%A4%B9%E0%A4%AE%E0%A4%B0%20Creators%20booking%20abc',
       );
     });
     test('includes the booking id as transaction ref when given', () {

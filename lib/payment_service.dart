@@ -60,7 +60,7 @@ class PaymentService {
       'order_id': orderId,
       'amount': (amountInr * 100).round(),
       'currency': 'INR',
-      'name': 'Kya Bro booking',
+      'name': 'हमर Creators booking',
       'description': 'Booking $bookingId',
       'prefill': {'name': name},
     });
@@ -79,7 +79,7 @@ class PaymentService {
       'key': keyId,
       'amount': (amountInr * 100).round(),
       'currency': 'INR',
-      'name': 'Kya Bro booking',
+      'name': 'हमर Creators booking',
       'description': 'Booking $bookingId',
       'prefill': {'name': name},
     });

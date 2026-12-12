@@ -9,6 +9,8 @@
 
 import 'package:flutter/material.dart';
 
+import 'animations.dart';
+
 class MarketplaceTheme {
   static const bg = Color(0xFF0D0D0D);
   static const panel = Color(0xFF141414);
@@ -33,6 +35,14 @@ class MarketplaceTheme {
       colorScheme: scheme,
       useMaterial3: true,
       scaffoldBackgroundColor: bg,
+      // Every push in the app fades + rises slightly (see animations.dart).
+      pageTransitionsTheme: const PageTransitionsTheme(builders: {
+        TargetPlatform.android: FadeSlidePageTransitionsBuilder(),
+        TargetPlatform.iOS: FadeSlidePageTransitionsBuilder(),
+        TargetPlatform.macOS: FadeSlidePageTransitionsBuilder(),
+        TargetPlatform.windows: FadeSlidePageTransitionsBuilder(),
+        TargetPlatform.linux: FadeSlidePageTransitionsBuilder(),
+      }),
       appBarTheme: const AppBarTheme(
         backgroundColor: bg,
         foregroundColor: text,
@@ -110,11 +120,14 @@ class AmberButton extends StatelessWidget {
   final VoidCallback? onPressed;
   const AmberButton({super.key, required this.label, this.onPressed});
   @override
-  Widget build(BuildContext context) => SizedBox(
-        width: double.infinity,
-        child: FilledButton(
-          onPressed: onPressed,
-          child: Text(label, softWrap: false, overflow: TextOverflow.ellipsis),
+  Widget build(BuildContext context) => AnimatedPress(
+        child: SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: onPressed,
+            child:
+                Text(label, softWrap: false, overflow: TextOverflow.ellipsis),
+          ),
         ),
       );
 }
@@ -125,11 +138,14 @@ class GhostButton extends StatelessWidget {
   final VoidCallback? onPressed;
   const GhostButton({super.key, required this.label, this.onPressed});
   @override
-  Widget build(BuildContext context) => SizedBox(
-        width: double.infinity,
-        child: OutlinedButton(
-          onPressed: onPressed,
-          child: Text(label, softWrap: false, overflow: TextOverflow.ellipsis),
+  Widget build(BuildContext context) => AnimatedPress(
+        child: SizedBox(
+          width: double.infinity,
+          child: OutlinedButton(
+            onPressed: onPressed,
+            child:
+                Text(label, softWrap: false, overflow: TextOverflow.ellipsis),
+          ),
         ),
       );
 }
@@ -205,25 +221,27 @@ class EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(title,
-                style:
-                    const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                textAlign: TextAlign.center),
-            const SizedBox(height: 8),
-            Text(body,
-                style: const TextStyle(color: MarketplaceTheme.muted),
-                textAlign: TextAlign.center),
-            if (actionLabel != null) ...[
-              const SizedBox(height: 16),
-              OutlinedButton(
-                onPressed: onAction,
-                child: Text(actionLabel!, softWrap: false),
-              ),
+        child: FadeSlideIn(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(title,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center),
+              const SizedBox(height: 8),
+              Text(body,
+                  style: const TextStyle(color: MarketplaceTheme.muted),
+                  textAlign: TextAlign.center),
+              if (actionLabel != null) ...[
+                const SizedBox(height: 16),
+                OutlinedButton(
+                  onPressed: onAction,
+                  child: Text(actionLabel!, softWrap: false),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       );
 }

@@ -1,5 +1,5 @@
 name: kya_bro_booking
-description: "Kya Bro booking app — book Himanshu Sarwa (@_kya_bro_) for videos. Public app + admin app in one Flutter codebase."
+description: "हमर Creators booking app — book creators for videos. Public app + admin app in one Flutter codebase."
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -31,3 +31,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/logo/kya-bro-logo.png
+    - assets/logo/hamar-creators-logo.png

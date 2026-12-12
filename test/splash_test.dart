@@ -9,13 +9,13 @@ void main() {
       home: BrandedSplash(child: Text('home screen')),
     ));
 
-    expect(find.text('Kya Bro'), findsOneWidget);
+    expect(find.text('हमर Creators'), findsOneWidget);
     expect(find.text('home screen'), findsNothing);
 
     await tester.pump(const Duration(milliseconds: 1200));
     await tester.pump();
 
     expect(find.text('home screen'), findsOneWidget);
-    expect(find.text('Kya Bro'), findsNothing);
+    expect(find.text('हमर Creators'), findsNothing);
   });
 }

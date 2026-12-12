@@ -17,6 +17,7 @@ import 'marketplace.dart';
 import 'marketplace_models.dart';
 import 'marketplace_service.dart';
 import 'marketplace_theme.dart';
+import 'animations.dart';
 import 'upi_service.dart';
 import 'firestore_service.dart';
 
@@ -90,9 +91,12 @@ class _CampaignsPageState extends State<CampaignsPage> {
               body: 'Try another filter.',
             )
           else
-            ...filtered.map((cp) => Padding(
+            ...filtered.asMap().entries.map((e) => Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: _CampaignCard(campaign: cp, now: now),
+                  child: FadeSlideIn(
+                    delayMs: e.key * 70,
+                    child: _CampaignCard(campaign: e.value, now: now),
+                  ),
                 )),
         ]);
       },
@@ -176,7 +180,8 @@ class CampaignDetailPage extends StatelessWidget {
           final now = DateTime.now();
           final st = cp.effectiveStatus(now);
           final delayed = st == 'delayed';
-          return ListView(padding: const EdgeInsets.all(16), children: [
+          return FadeSlideIn(
+            child: ListView(padding: const EdgeInsets.all(16), children: [
             Row(children: [
               Expanded(
                 child: Column(
@@ -295,7 +300,8 @@ class CampaignDetailPage extends StatelessWidget {
                           'Booking ${cp.bookingId} · ${cp.type}${cp.durationSeconds != null ? ' ${cp.durationSeconds}s' : ''}',
                       sender: 'client'))),
             ),
-          ]);
+            ]),
+          );
         },
       ),
     );
@@ -460,11 +466,14 @@ class _ChatListPageState extends State<ChatListPage> {
             const EmptyState(
                 title: 'Nothing matches', body: 'Try a different search.')
           else
-            ...filtered.map((cp) {
+            ...filtered.asMap().entries.map((e) {
+              final cp = e.value;
               final unread = cp.lastMessageAt != null &&
                   cp.clientLastSeen != null &&
                   cp.lastMessageAt!.isAfter(cp.clientLastSeen!);
-              return Card(
+              return FadeSlideIn(
+                delayMs: e.key * 60,
+                child: Card(
                 child: ListTile(
                   leading: CreatorAvatar(
                       initials: cp.creatorName.isEmpty
@@ -487,6 +496,7 @@ class _ChatListPageState extends State<ChatListPage> {
                           subtitle:
                               'Booking ${cp.bookingId} · ${cp.type}${cp.durationSeconds != null ? ' ${cp.durationSeconds}s' : ''}',
                           sender: 'client'))),
+                ),
                 ),
               );
             }),
@@ -751,7 +761,7 @@ class _UpiPaymentPageState extends State<UpiPaymentPage>
     _upiUri = buildUpiUri(
       upiId: widget.upiId,
       amount: widget.amount,
-      note: 'Kya Bro booking ${widget.bookingId}',
+      note: 'हमर Creators booking ${widget.bookingId}',
       transactionRef: widget.bookingId,
     );
   }

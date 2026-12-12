@@ -11,6 +11,7 @@ import 'functions_service.dart';
 import 'marketplace_models.dart';
 import 'marketplace_service.dart';
 import 'marketplace_theme.dart';
+import 'animations.dart';
 import 'models.dart';
 import 'notification_service.dart';
 import 'payment_service.dart';
@@ -56,7 +57,7 @@ class AdminApp extends StatelessWidget {
   const AdminApp({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Kya Bro Admin',
+        title: 'हमर Creators Admin',
         theme: MarketplaceTheme.theme,
         home: const BrandedSplash(child: AdminHome()),
       );
@@ -74,7 +75,7 @@ class _AdminHomeState extends State<AdminHome> {
   Widget build(BuildContext context) {
     if (!FirestoreService.available) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Kya Bro Admin')),
+        appBar: AppBar(title: const Text('हमर Creators Admin')),
         body: const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('Firebase is not connected yet. Complete the Firebase console step in the README, then the admin app can manage content, plans, slots and bookings.'))),
       );
     }
@@ -93,7 +94,7 @@ class _AdminHomeState extends State<AdminHome> {
       (Icons.email, 'SMTP'),
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('Kya Bro Admin')),
+      appBar: AppBar(title: const Text('हमर Creators Admin')),
       drawer: NavigationDrawer(
         selectedIndex: _tab,
         onDestinationSelected: (i) {
@@ -103,7 +104,7 @@ class _AdminHomeState extends State<AdminHome> {
         children: [
           const Padding(
             padding: EdgeInsets.fromLTRB(28, 16, 16, 8),
-            child: Text('Kya Bro Admin',
+            child: Text('हमर Creators Admin',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           ),
           for (var i = 0; i < navItems.length; i++)
@@ -138,19 +139,41 @@ class DashboardPage extends StatelessWidget {
           final d = DateTime.tryParse(b.slotDate);
           return d != null && d.isAfter(now.subtract(const Duration(days: 30)));
         }).length;
+        final stats = [
+          ('Week bookings', '$week'),
+          ('Month bookings', '$month'),
+          ('Pending (new)', '$pending'),
+          ('Confirmed', '$confirmed'),
+          ('Done', '$done'),
+        ];
         return ListView(padding: const EdgeInsets.all(16), children: [
-          Text('Week bookings: $week', style: Theme.of(context).textTheme.titleMedium),
-          Text('Month bookings: $month', style: Theme.of(context).textTheme.titleMedium),
-          Text('Pending (new): $pending'),
-          Text('Confirmed: $confirmed'),
-          Text('Done: $done'),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
+              childAspectRatio: 2.4,
+            ),
+            itemCount: stats.length,
+            itemBuilder: (c, i) => FadeSlideIn(
+              delayMs: i * 70,
+              child: _StatCard(label: stats[i].$1, value: stats[i].$2),
+            ),
+          ),
           const SizedBox(height: 16),
-          FilledButton(
-            onPressed: () async {
-              await FirestoreService.seedStarterContent();
-              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Starter profile + settings written. Engagement and prices stay empty until you fill them.')));
-            },
-            child: const Text('Load starter profile content'),
+          FadeSlideIn(
+            delayMs: 200,
+            child: AnimatedPress(
+              child: FilledButton(
+                onPressed: () async {
+                  await FirestoreService.seedStarterContent();
+                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Starter profile + settings written. Engagement and prices stay empty until you fill them.')));
+                },
+                child: const Text('Load starter profile content'),
+              ),
+            ),
           ),
           const SizedBox(height: 8),
           const Text('Starter content is identity/contact only. Engagement numbers and prices are never seeded. Fill them in Content / Plans so the public app never shows invented numbers.', style: TextStyle(fontSize: 12, color: Colors.grey)),
@@ -158,6 +181,32 @@ class DashboardPage extends StatelessWidget {
       },
     );
   }
+}
+
+/// One dashboard number: big value, small label, on a card.
+class _StatCard extends StatelessWidget {
+  final String label;
+  final String value;
+  const _StatCard({required this.label, required this.value});
+  @override
+  Widget build(BuildContext context) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(value,
+                  style: const TextStyle(
+                      fontSize: 22, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 2),
+              Text(label,
+                  style: const TextStyle(
+                      color: MarketplaceTheme.muted, fontSize: 13)),
+            ],
+          ),
+        ),
+      );
 }
 
 class PlansPage extends StatefulWidget {

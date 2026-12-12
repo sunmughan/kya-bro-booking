@@ -16,6 +16,7 @@ import 'models.dart';
 import 'marketplace_models.dart';
 import 'marketplace_service.dart';
 import 'marketplace_theme.dart';
+import 'animations.dart';
 
 typedef OpenScreen = void Function(String screen, String? refId);
 
@@ -48,6 +49,22 @@ class _BrowsePageState extends State<BrowsePage> {
       stream: MarketplaceService.creatorsStream(),
       builder: (c, snap) {
         final all = snap.data ?? [];
+        if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: const [
+              ShimmerBox(height: 56),
+              SizedBox(height: 12),
+              ShimmerBox(height: 48),
+              SizedBox(height: 12),
+              ShimmerBox(height: 96),
+              SizedBox(height: 12),
+              ShimmerBox(height: 96),
+              SizedBox(height: 12),
+              ShimmerBox(height: 96),
+            ],
+          );
+        }
         final categories = <String>{
           'All',
           for (final cr in all) if (cr.category.isNotEmpty) cr.category,
@@ -128,15 +145,18 @@ class _BrowsePageState extends State<BrowsePage> {
               body: 'Try a different search or category.',
             )
           else
-            ...filtered.map((cr) => Padding(
+            ...filtered.asMap().entries.map((e) => Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: _CreatorCard(
-                    creator: cr,
-                    onOpen: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => CreatorProfilePage(
-                          creatorId: cr.id,
-                          onOpen: widget.onOpen,
+                  child: FadeSlideIn(
+                    delayMs: e.key * 70,
+                    child: _CreatorCard(
+                      creator: e.value,
+                      onOpen: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => CreatorProfilePage(
+                            creatorId: e.value.id,
+                            onOpen: widget.onOpen,
+                          ),
                         ),
                       ),
                     ),
@@ -164,7 +184,8 @@ class _BrowsePageState extends State<BrowsePage> {
                   ),
                 );
               }
-              return Column(
+              return FadeSlideIn(
+                child: Column(
                 children: ranks.asMap().entries.map((e) {
                   final rank = e.key + 1;
                   final r = e.value;
@@ -202,6 +223,7 @@ class _BrowsePageState extends State<BrowsePage> {
                     ),
                   );
                 }).toList(),
+                ),
               );
             },
           ),
@@ -318,7 +340,8 @@ class CreatorProfilePage extends StatelessWidget {
                   ? null
                   : rated.map((cp) => cp.rating!).reduce((a, b) => a + b) /
                       rated.length;
-              return ListView(padding: const EdgeInsets.all(16), children: [
+              return FadeSlideIn(
+                child: ListView(padding: const EdgeInsets.all(16), children: [
                 Container(
                   height: 104,
                   decoration: BoxDecoration(
@@ -486,7 +509,8 @@ class CreatorProfilePage extends StatelessWidget {
                   onPressed: () => MarketplaceNavigation.openBooking
                       ?.call(context, cr.id, cr.displayName),
                 ),
-              ]);
+              ]),
+              );
             },
           );
         },
@@ -929,7 +953,7 @@ class MorePage extends StatelessWidget {
       ),
       const SizedBox(height: 12),
       const Text(
-          'Kya Bro marketplace: creators take bookings, clients track campaigns, payments go to the creator directly by UPI.',
+          'हमर Creators marketplace: creators take bookings, clients track campaigns, payments go to the creator directly by UPI.',
           style: TextStyle(color: MarketplaceTheme.muted, fontSize: 12)),
     ]);
   }
