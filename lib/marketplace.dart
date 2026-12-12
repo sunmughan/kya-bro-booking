@@ -17,6 +17,7 @@ import 'marketplace_models.dart';
 import 'marketplace_service.dart';
 import 'marketplace_theme.dart';
 import 'animations.dart';
+import 'notification_service.dart';
 
 typedef OpenScreen = void Function(String screen, String? refId);
 
@@ -828,9 +829,22 @@ class _RuleCard extends StatelessWidget {
 
 // ---------------- Notifications ----------------
 
-class NotificationsPage extends StatelessWidget {
+class NotificationsPage extends StatefulWidget {
   final OpenScreen onOpen;
   const NotificationsPage({super.key, required this.onOpen});
+  @override
+  State<NotificationsPage> createState() => _NotificationsPageState();
+}
+
+class _NotificationsPageState extends State<NotificationsPage> {
+  @override
+  void initState() {
+    super.initState();
+    // Notification permission is asked here, on the Notifications screen,
+    // never at app start (user order 12 Dec 2026).
+    NotificationService.requestPermission();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -891,7 +905,7 @@ class NotificationsPage extends StatelessWidget {
                       isThreeLine: true,
                       onTap: () {
                         MarketplaceService.markNotificationRead(n.id);
-                        onOpen(n.screen, n.refId);
+                        widget.onOpen(n.screen, n.refId);
                       },
                     ),
                   )),

@@ -34,11 +34,14 @@ class NotificationService {
   /// (role client in the public app, creator in the admin app) so Cloud
   /// Functions can push to this device, and wires tap handling for
   /// terminated / background / foreground states.
+  ///
+  /// It does NOT request the notification permission. That is asked only
+  /// from the Notifications screen via [requestPermission] (user order
+  /// 12 Dec 2026: no permission at app start, ever).
   static Future<void> init({required String role}) async {
     if (_initialized) return;
     _initialized = true;
     final messaging = FirebaseMessaging.instance;
-    await messaging.requestPermission(alert: true, badge: true, sound: true);
     final token = await messaging.getToken();
     if (token != null && token.isNotEmpty) {
       try {
@@ -60,6 +63,19 @@ class NotificationService {
     // inbox stream (Notifications screen) is the visible surface. The
     // data payload is still routed when the user taps the inbox item.
     FirebaseMessaging.onMessage.listen((_) {});
+  }
+
+  /// Notification permission, asked ONLY from the Notifications screen,
+  /// never at app start (user order 12 Dec 2026). Runs at most once per
+  /// app launch; the inbox (Firestore) works with or without it.
+  static bool _permissionAsked = false;
+  static Future<void> requestPermission() async {
+    if (_permissionAsked) return;
+    _permissionAsked = true;
+    try {
+      await FirebaseMessaging.instance
+          .requestPermission(alert: true, badge: true, sound: true);
+    } catch (_) {}
   }
 
   static void _handleMessage(Map<String, dynamic> data) {
