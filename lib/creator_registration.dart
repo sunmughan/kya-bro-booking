@@ -16,10 +16,12 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'auth_service.dart';
+import 'creator_auth.dart';
 import 'creator_logic.dart';
 import 'firestore_service.dart';
 import 'functions_service.dart';
 import 'marketplace_models.dart';
+import 'marketplace_theme.dart';
 import 'marketplace_service.dart';
 import 'models.dart';
 import 'payment_service.dart';
@@ -38,151 +40,49 @@ class CreatorAccountPage extends StatefulWidget {
 }
 
 class _CreatorAccountPageState extends State<CreatorAccountPage> {
-  final _phone = TextEditingController();
-  final _smsCode = TextEditingController();
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-  String _phoneStep = 'enter'; // enter | code
-  String? _verificationId;
-  int? _resendToken;
-  bool _emailCreate = true;
+  // Whether each one-tap sign-in is configured (content/settings).
+  // null = still loading. Loaded once here so the chooser can disable
+  // an unconfigured option instead of letting it fail with a banner.
+  // A fetch failure falls back to enabled: the tap then surfaces a
+  // real error instead of hiding a working button.
+  bool? _googleReady;
+  bool? _facebookReady;
   bool _busy = false;
   String? _error;
   YoutubeChannelStats? _pendingYoutube;
   String? _prefillName;
 
   @override
-  void dispose() {
-    _phone.dispose();
-    _smsCode.dispose();
-    _email.dispose();
-    _password.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    _loadSignInReadiness();
+  }
+
+  Future<void> _loadSignInReadiness() async {
+    try {
+      final settings = await FirestoreService.settingsOnce();
+      if (!mounted) return;
+      setState(() {
+        _googleReady = settings.googleWebClientId != null;
+        _facebookReady = settings.metaAppId != null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _googleReady = true;
+        _facebookReady = true;
+      });
+    }
   }
 
   void _fail(Object e) {
     final msg = e is FirebaseAuthException
-        ? _phoneError(e)
+        ? e.message ?? 'Sign-in failed (${e.code}).'
         : e.toString().replaceFirst('Exception: ', '');
     setState(() {
       _error = msg;
       _busy = false;
     });
-  }
-
-  /// Plain-language mapping, including the Spark-plan SMS block.
-  String _phoneError(FirebaseAuthException e) {
-    if (e.code == 'billing-not-enabled' ||
-        e.message?.contains('billing') == true ||
-        e.code == 'operation-not-allowed') {
-      return 'Phone SMS is not available: Firebase sends real SMS codes only on the Blaze (paid) plan. This project stays on the free Spark plan, so use email, Google or Facebook sign-in instead.';
-    }
-    if (e.code == 'invalid-phone-number') {
-      return 'That phone number does not look right. Use +91 followed by your 10-digit number.';
-    }
-    if (e.code == 'too-many-requests') {
-      return 'Too many attempts. Wait a while and try again.';
-    }
-    if (e.code == 'invalid-verification-code') {
-      return 'Wrong code. Check the SMS and try again.';
-    }
-    return e.message ?? 'Phone sign-in failed (${e.code}).';
-  }
-
-  String _normalizePhone(String raw) {
-    final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
-    if (raw.trim().startsWith('+')) return '+$digits';
-    if (digits.length == 10) return '+91$digits';
-    return raw.trim();
-  }
-
-  Future<void> _sendPhoneCode() async {
-    final phone = _normalizePhone(_phone.text);
-    if (!RegExp(r'^\+\d{11,15}$').hasMatch(phone)) {
-      setState(() => _error =
-          'Enter your mobile number with country code, e.g. +919876543210.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await AuthService.sendPhoneCode(
-        phoneNumber: phone,
-        onCodeSent: (verificationId, resendToken) {
-          if (!mounted) return;
-          setState(() {
-            _verificationId = verificationId;
-            _resendToken = resendToken;
-            _phoneStep = 'code';
-            _busy = false;
-          });
-        },
-        onFailed: (e) {
-          if (mounted) _fail(e);
-        },
-        onAutoVerified: (credential) async {
-          try {
-            await FirebaseAuth.instance.signInWithCredential(credential);
-          } catch (e) {
-            if (mounted) _fail(e);
-          }
-        },
-        forceResendingToken: _resendToken,
-      );
-    } catch (e) {
-      _fail(e);
-    }
-  }
-
-  Future<void> _verifyPhoneCode() async {
-    if (_verificationId == null || _smsCode.text.trim().length < 4) {
-      setState(() => _error = 'Enter the 6-digit code from the SMS.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await AuthService.verifyPhoneCode(
-        verificationId: _verificationId!,
-        smsCode: _smsCode.text.trim(),
-      );
-      if (mounted) setState(() => _busy = false);
-    } catch (e) {
-      _fail(e);
-    }
-  }
-
-  Future<void> _submitEmail() async {
-    final email = _email.text.trim();
-    final password = _password.text;
-    if (!email.contains('@') || password.length < 6) {
-      setState(() => _error =
-          'Enter a valid email and a password of at least 6 characters.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      if (_emailCreate) {
-        await AuthService.registerWithEmail(email: email, password: password);
-        await AuthService.sendEmailVerification();
-        // The auth stream rebuilds to the registration form; the
-        // dashboard shows the email verification state and lets the
-        // creator resend / re-check it there.
-        if (mounted) setState(() => _busy = false);
-      } else {
-        await AuthService.signInWithEmail(email: email, password: password);
-        if (mounted) setState(() => _busy = false);
-      }
-    } catch (e) {
-      _fail(e);
-    }
   }
 
   Future<void> _signInWithGoogle() async {
@@ -194,9 +94,9 @@ class _CreatorAccountPageState extends State<CreatorAccountPage> {
       final settings = await FirestoreService.settingsOnce();
       final webClientId = settings.googleWebClientId;
       if (webClientId == null) {
-        throw StateError(
-          'Google sign-in is not configured yet. The owner must add the OAuth web client ID in content/settings (see README "Creator registration").',
-        );
+        // Unreachable in practice: the chooser disables the Google tile
+        // when the client ID is unset. Plain language if it ever fires.
+        throw StateError('Google sign-in is not available right now.');
       }
       final result =
           await AuthService.signInWithGoogle(serverClientId: webClientId);
@@ -229,9 +129,9 @@ class _CreatorAccountPageState extends State<CreatorAccountPage> {
     try {
       final settings = await FirestoreService.settingsOnce();
       if (settings.metaAppId == null) {
-        throw StateError(
-          'Facebook login is not configured yet. The owner must add the Meta App ID in content/settings (see README "Creator registration").',
-        );
+        // Unreachable in practice: the chooser disables the Facebook
+        // tile when the Meta App ID is unset.
+        throw StateError('Facebook login is not available right now.');
       }
       final result = await AuthService.signInWithFacebook();
       if (mounted) {
@@ -279,137 +179,29 @@ class _CreatorAccountPageState extends State<CreatorAccountPage> {
     );
   }
 
+  /// Chooser only: pick how to continue. Email and Phone open
+  /// their own focused screens; Google / Facebook are one-tap
+  /// actions. Unconfigured options arrive disabled from initState,
+  /// so no tap can ever produce a config banner on this screen.
   Widget _loginView() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const Text(
-          'Register as a creator, or sign in to manage your profile.',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Anyone can browse and book without signing in. Signing in is only for creators: your bookings, your profile, your verified numbers.',
-          style: TextStyle(color: Colors.grey),
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 12),
-          Card(
-            color: Colors.red.shade50,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(_error!, style: const TextStyle(color: Colors.red)),
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        const Text('Phone OTP',
-            style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _phone,
-          keyboardType: TextInputType.phone,
-          decoration: const InputDecoration(
-            labelText: 'Mobile number',
-            hintText: '+919876543210',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (_phoneStep == 'code')
-          TextField(
-            controller: _smsCode,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: '6-digit code from SMS',
-              border: OutlineInputBorder(),
-            ),
-          ),
-        const SizedBox(height: 8),
-        Row(children: [
-          Expanded(
-            child: FilledButton(
-              onPressed: _busy
-                  ? null
-                  : _phoneStep == 'code'
-                      ? _verifyPhoneCode
-                      : _sendPhoneCode,
-              child: Text(_phoneStep == 'code' ? 'Verify code' : 'Send code'),
-            ),
-          ),
-          if (_phoneStep == 'code') ...[
-            const SizedBox(width: 8),
-            TextButton(
-              onPressed: _busy ? null : _sendPhoneCode,
-              child: const Text('Resend'),
-            ),
-          ],
-        ]),
-        const SizedBox(height: 6),
-        const Text(
-          'Phone SMS: Firebase sends real SMS codes only on the Blaze (paid) plan. This project stays on the free Spark plan, so SMS codes will not arrive. Email, Google and Facebook sign-in below work free today.',
-          style: TextStyle(color: Colors.grey, fontSize: 12),
-        ),
-        const SizedBox(height: 16),
-        const Text('Email', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _email,
-          keyboardType: TextInputType.emailAddress,
-          decoration: const InputDecoration(
-            labelText: 'Email',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _password,
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: 'Password (min 6 characters)',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Row(children: [
-          ChoiceChip(
-            label: const Text('Create account'),
-            selected: _emailCreate,
-            onSelected: (_) => setState(() => _emailCreate = true),
-          ),
-          const SizedBox(width: 8),
-          ChoiceChip(
-            label: const Text('Sign in'),
-            selected: !_emailCreate,
-            onSelected: (_) => setState(() => _emailCreate = false),
-          ),
-        ]),
-        const SizedBox(height: 8),
-        FilledButton(
-          onPressed: _busy ? null : _submitEmail,
-          child: Text(_emailCreate ? 'Create account' : 'Sign in with email'),
-        ),
-        const SizedBox(height: 16),
-        const Text('Or continue with',
-            style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        FilledButton.icon(
-          onPressed: _busy ? null : _signInWithGoogle,
-          icon: const Icon(Icons.login),
-          label: const Text('Sign in with Google'),
-        ),
-        const SizedBox(height: 8),
-        FilledButton.icon(
-          onPressed: _busy ? null : _signInWithFacebook,
-          icon: const Icon(Icons.facebook),
-          label: const Text('Continue with Facebook'),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Google sign-in also connects your YouTube channel (read-only): subscriber count and total views are fetched live and shown as verified. Instagram connects after you create your profile — it verifies your monthly views live from Meta insights.',
-          style: TextStyle(color: Colors.grey, fontSize: 12),
-        ),
-      ],
+    return CreatorAuthHome(
+      googleReady: _googleReady,
+      facebookReady: _facebookReady,
+      error: _error,
+      onGoogle: _busy ? null : _signInWithGoogle,
+      onFacebook: _busy ? null : _signInWithFacebook,
+      onEmail: () {
+        setState(() => _error = null);
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const EmailAuthScreen()),
+        );
+      },
+      onPhone: () {
+        setState(() => _error = null);
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const PhoneAuthScreen()),
+        );
+      },
     );
   }
 }
@@ -462,6 +254,9 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
   late final Set<String> _services;
   bool _busy = false;
   String? _error;
+  // One screen, one purpose: the form runs as 3 steps (About you,
+  // Services & socials, Monthly views) instead of one long scroll.
+  int _step = 0;
 
   @override
   void initState() {
@@ -523,6 +318,41 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
     if (raw.trim().startsWith('+')) return '+$digits';
     if (digits.length == 10) return '+91$digits';
     return raw.trim();
+  }
+
+  /// Step 1 validation only (name, username, mobile, UPI) — the
+  /// same checks _save runs again at submit. Returns an error string
+  /// or null when the step is good to leave.
+  String? _validateStep0() {
+    final name = _name.text.trim();
+    final username = normalizeUsername(_username.text);
+    final mobile = _normalizePhone(_mobile.text);
+    if (name.isEmpty) return 'Enter your name.';
+    if (!isValidUsername(username)) {
+      return 'Username must be 3–30 characters: letters, digits, dot or underscore only.';
+    }
+    if (!RegExp(r'^\+\d{11,15}$').hasMatch(mobile)) {
+      return 'Enter your mobile number with country code, e.g. +919876543210.';
+    }
+    final upi = _upi.text.trim();
+    if (upi.isNotEmpty && !isValidUpiId(upi)) {
+      return 'UPI ID looks wrong. It should read like name@bank.';
+    }
+    return null;
+  }
+
+  void _nextStep() {
+    if (_step == 0) {
+      final err = _validateStep0();
+      if (err != null) {
+        setState(() => _error = err);
+        return;
+      }
+    }
+    setState(() {
+      _error = null;
+      _step++;
+    });
   }
 
   Future<void> _save() async {
@@ -645,129 +475,217 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
         ),
       );
 
+  Widget _stepHeader(String stepLabel, String title) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            for (var i = 0; i < 3; i++)
+              Expanded(
+                child: Container(
+                  height: 4,
+                  margin: EdgeInsets.only(right: i < 2 ? 6 : 0),
+                  decoration: BoxDecoration(
+                    color: i <= _step
+                        ? MarketplaceTheme.amber
+                        : MarketplaceTheme.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Text(
+          stepLabel,
+          style: const TextStyle(
+              color: MarketplaceTheme.muted, fontSize: 13),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          title,
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+        ),
+      ],
+    );
+  }
+
+  Widget _stepNav({required bool showBack, required Widget primary}) {
+    return Column(
+      children: [
+        const SizedBox(height: 24),
+        primary,
+        if (showBack) ...[
+          const SizedBox(height: 8),
+          Center(
+            child: TextButton(
+              onPressed: () => setState(() {
+                _error = null;
+                _step--;
+              }),
+              child: const Text('Back'),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = AuthService.currentUser;
     final editing = widget.existing != null;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
       children: [
-        Text(
-          editing ? 'Edit your profile' : 'Register as a creator',
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 8),
-        if (user?.email != null) Text('Signed in as ${user!.email}'),
-        if (user?.phoneNumber != null)
-          Text('Phone: ${user!.phoneNumber} (verified)'),
-        if (widget.pendingYoutube != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              'YouTube connected: ${widget.pendingYoutube!.title} — '
-              '${widget.pendingYoutube!.subscribers ?? 'hidden'} subscribers, '
-              '${widget.pendingYoutube!.totalViews ?? 'hidden'} total views. Saved with your profile as verified.',
-            ),
+        if (_step == 0) ...[
+          _stepHeader(
+            editing ? 'Edit profile · Step 1 of 3' : 'Step 1 of 3',
+            editing ? 'Edit your profile' : 'About you',
           ),
-        if (_error != null) ...[
-          const SizedBox(height: 12),
-          Card(
-            color: Colors.red.shade50,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(_error!, style: const TextStyle(color: Colors.red)),
+          const SizedBox(height: 8),
+          if (user?.email != null)
+            Text('Signed in as ${user!.email}',
+                style: const TextStyle(color: MarketplaceTheme.muted)),
+          if (user?.phoneNumber != null)
+            Text('Phone: ${user!.phoneNumber} (verified)',
+                style: const TextStyle(color: MarketplaceTheme.muted)),
+          if (widget.pendingYoutube != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'YouTube connected: ${widget.pendingYoutube!.title} — '
+                '${widget.pendingYoutube!.subscribers ?? 'hidden'} subscribers, '
+                '${widget.pendingYoutube!.totalViews ?? 'hidden'} total views. Saved with your profile as verified.',
+                style: const TextStyle(color: MarketplaceTheme.muted),
+              ),
+            ),
+          if (_error != null) ...[
+            const SizedBox(height: 16),
+            AuthErrorCard(_error!),
+          ],
+          const SizedBox(height: 24),
+          _field(_name, 'Name *'),
+          _field(
+            _username,
+            'Desired username *',
+            hint: 'unique, 3–30 characters, letters/digits/dot/underscore',
+          ),
+          _field(
+            _mobile,
+            'Mobile number *',
+            hint: '+919876543210',
+            keyboard: TextInputType.phone,
+          ),
+          _field(
+            _whatsapp,
+            'WhatsApp number',
+            hint: 'leave blank to use your mobile number',
+            keyboard: TextInputType.phone,
+          ),
+          _field(
+            _upi,
+            'Your UPI ID',
+            hint: 'name@bank — booking payments go directly to this UPI',
+          ),
+          _field(_city, 'City', hint: 'Durg, Bhilai…'),
+          _field(_category, 'Category', hint: 'Comedy, dance, food…'),
+          _stepNav(
+            showBack: false,
+            primary: FilledButton(
+              onPressed: _nextStep,
+              child: const Text('Continue'),
             ),
           ),
         ],
-        const SizedBox(height: 16),
-        _field(_name, 'Name *'),
-        _field(
-          _username,
-          'Desired username *',
-          hint: 'unique, 3–30 characters, letters/digits/dot/underscore',
-        ),
-        _field(
-          _mobile,
-          'Mobile number *',
-          hint: '+919876543210',
-          keyboard: TextInputType.phone,
-        ),
-        _field(
-          _whatsapp,
-          'WhatsApp number',
-          hint: 'leave blank to use your mobile number',
-          keyboard: TextInputType.phone,
-        ),
-        _field(
-          _upi,
-          'Your UPI ID',
-          hint: 'name@bank — booking payments go directly to this UPI',
-        ),
-        const SizedBox(height: 4),
-        const Text('Services you offer',
-            style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 4),
-        Wrap(
-          spacing: 8,
-          children: creatorServiceOptions.map((s) {
-            final on = _services.contains(s);
-            return FilterChip(
-              label: Text(s),
-              selected: on,
-              onSelected: (_) => setState(() {
-                if (on) {
-                  _services.remove(s);
-                } else {
-                  _services.add(s);
-                }
-              }),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 12),
-        _field(_instagram, 'Instagram handle', hint: 'username, without @'),
-        _field(_youtube, 'YouTube', hint: 'channel link or handle'),
-        _field(_facebook, 'Facebook', hint: 'profile or page link'),
-        _field(_otherSocial, 'Other social media',
-            hint: 'any other profile link'),
-        _field(_portfolio, 'Portfolio link / website',
-            hint: 'https://…', keyboard: TextInputType.url),
-        _field(_city, 'City', hint: 'Durg, Bhilai…'),
-        _field(_category, 'Category', hint: 'Comedy, dance, food…'),
-        const SizedBox(height: 4),
-        const Text('Monthly average views',
-            style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 4),
-        const Text(
-          'Pick a range, or type your own number. What you type here is shown as self-reported until you connect Instagram — only a live Meta fetch marks it verified.',
-          style: TextStyle(color: Colors.grey, fontSize: 12),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: viewsPresetOptions.keys.map((label) {
-            return ChoiceChip(
-              label: Text(label),
-              selected: _selectedPreset == label,
-              onSelected: (_) => setState(() {
-                _selectedPreset = _selectedPreset == label ? null : label;
-              }),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 12),
-        _field(
-          _viewsFree,
-          'Or type your exact monthly views',
-          hint: 'e.g. 25000 or 25k',
-          keyboard: TextInputType.number,
-        ),
-        const SizedBox(height: 4),
-        FilledButton(
-          onPressed: _busy ? null : _save,
-          child: Text(editing ? 'Save changes' : 'Create my profile'),
-        ),
+        if (_step == 1) ...[
+          _stepHeader('Step 2 of 3', 'Services & socials'),
+          if (_error != null) ...[
+            const SizedBox(height: 16),
+            AuthErrorCard(_error!),
+          ],
+          const SizedBox(height: 24),
+          const Text('Services you offer',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: creatorServiceOptions.map((s) {
+              final on = _services.contains(s);
+              return FilterChip(
+                label: Text(s),
+                selected: on,
+                onSelected: (_) => setState(() {
+                  if (on) {
+                    _services.remove(s);
+                  } else {
+                    _services.add(s);
+                  }
+                }),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 16),
+          _field(_instagram, 'Instagram handle',
+              hint: 'username, without @'),
+          _field(_youtube, 'YouTube', hint: 'channel link or handle'),
+          _field(_facebook, 'Facebook', hint: 'profile or page link'),
+          _field(_otherSocial, 'Other social media',
+              hint: 'any other profile link'),
+          _field(_portfolio, 'Portfolio link / website',
+              hint: 'https://…', keyboard: TextInputType.url),
+          _stepNav(
+            showBack: true,
+            primary: FilledButton(
+              onPressed: _nextStep,
+              child: const Text('Continue'),
+            ),
+          ),
+        ],
+        if (_step == 2) ...[
+          _stepHeader('Step 3 of 3', 'Monthly views'),
+          const SizedBox(height: 8),
+          const Text(
+            'Pick a range, or type your own number. What you type here is shown as self-reported until you connect Instagram — only a live Meta fetch marks it verified.',
+            style:
+                TextStyle(color: MarketplaceTheme.muted, fontSize: 14),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 16),
+            AuthErrorCard(_error!),
+          ],
+          const SizedBox(height: 24),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: viewsPresetOptions.keys.map((label) {
+              return ChoiceChip(
+                label: Text(label),
+                selected: _selectedPreset == label,
+                onSelected: (_) => setState(() {
+                  _selectedPreset = _selectedPreset == label ? null : label;
+                }),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 16),
+          _field(
+            _viewsFree,
+            'Or type your exact monthly views',
+            hint: 'e.g. 25000 or 25k',
+            keyboard: TextInputType.number,
+          ),
+          _stepNav(
+            showBack: true,
+            primary: FilledButton(
+              onPressed: _busy ? null : _save,
+              child:
+                  Text(editing ? 'Save changes' : 'Create my profile'),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1003,7 +921,7 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
       final webClientId = settings.googleWebClientId;
       if (webClientId == null) {
         throw StateError(
-          'Google sign-in is not configured yet. The owner must add the OAuth web client ID in content/settings.',
+          'Google sign-in is not available right now.',
         );
       }
       final result =
@@ -1063,9 +981,19 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
     }
   }
 
+  /// Status chip in theme tokens only: amber for connected/verified,
+  /// neutral card for not. No green anywhere (see MarketplaceTheme).
   Widget _chip(String label, bool ok) => Chip(
-        label: Text(label, style: const TextStyle(fontSize: 12)),
-        backgroundColor: ok ? Colors.green.shade100 : Colors.amber.shade100,
+        label: Text(label,
+            style: TextStyle(
+              fontSize: 12,
+              color: ok ? MarketplaceTheme.amberInk : MarketplaceTheme.muted,
+            )),
+        backgroundColor:
+            ok ? MarketplaceTheme.amber : MarketplaceTheme.card2,
+        side: ok
+            ? BorderSide.none
+            : const BorderSide(color: MarketplaceTheme.border),
       );
 
   Widget _metricRow(String label, String value) => Padding(
@@ -1073,7 +1001,7 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
         child: Row(children: [
           Expanded(
             child: Text(label,
-                style: const TextStyle(color: Colors.grey, fontSize: 13)),
+                style: const TextStyle(color: MarketplaceTheme.muted, fontSize: 13)),
           ),
           Text(value,
               style:
@@ -1149,8 +1077,36 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
   @override
   Widget build(BuildContext context) {
     final cr = widget.creator;
+    return DefaultTabController(
+      length: 3,
+      child: Column(
+        children: [
+          const TabBar(
+            tabs: [
+              Tab(text: 'Bookings'),
+              Tab(text: 'Analytics'),
+              Tab(text: 'Profile'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [
+                _bookingsTab(),
+                _analyticsTab(cr),
+                _profileTab(cr),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Profile tab only: identity, verification chips, listing fee,
+  /// email verification and account connections.
+  Widget _profileTab(Creator cr) {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
       children: [
         Row(children: [
           Expanded(
@@ -1167,7 +1123,7 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
           ),
         ]),
         Text('@${cr.username ?? cr.handle.replaceAll('@', '')} · ${cr.city}',
-            style: const TextStyle(color: Colors.grey)),
+            style: const TextStyle(color: MarketplaceTheme.muted)),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,
@@ -1347,9 +1303,18 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
         const SizedBox(height: 8),
         const Text(
           'Instagram connect logs you in on Meta and verifies followers, monthly views, reach, likes, comments, saves, shares and plays live (last 30 days; engagement summed over your latest 25 posts). Facebook connect does the same for your Page (views, reach, followers, reactions, comments, shares — Facebook has no saves metric). YouTube connect fetches channel stats plus 30-day Analytics (views, watch time, likes, comments, shares, subscriber growth). Until Meta approves the app for creators you do not own, only testers added on the Meta app can connect — see README "Creator registration".',
-          style: TextStyle(color: Colors.grey, fontSize: 12),
+          style: TextStyle(color: MarketplaceTheme.muted, fontSize: 12),
         ),
         const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  /// Analytics tab only: 30-day growth per platform.
+  Widget _analyticsTab(Creator cr) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
+      children: [
         const Text('Growth, last 30 days',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
@@ -1458,6 +1423,15 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
           _youtubeDayLine,
         ),
         const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  /// Bookings tab only: today's schedule plus upcoming and past.
+  Widget _bookingsTab() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
+      children: [
         const Text('My bookings',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
@@ -1534,7 +1508,7 @@ class _CreatorDashboardPageState extends State<CreatorDashboardPage> {
             const SizedBox(height: 4),
             const Text(
               'While you are out on a shoot, that hour cannot be booked. After you return, other hours are bookable.',
-              style: TextStyle(color: Colors.grey, fontSize: 12),
+              style: TextStyle(color: MarketplaceTheme.muted, fontSize: 12),
             ),
             const SizedBox(height: 8),
             ...hours.map((h) {

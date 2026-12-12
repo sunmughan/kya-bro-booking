@@ -210,11 +210,12 @@ class _HomeShellState extends State<HomeShell> {
             if (!FirestoreService.available)
               Container(
                 width: double.infinity,
-                color: Colors.amber.shade100,
+                color: MarketplaceTheme.card2,
                 padding: const EdgeInsets.all(10),
                 child: const Text(
                   'Firebase is not connected yet. Content shows TBD / updated-by-owner states until the owner completes the Firebase console step (see README). No fake data is shown.',
-                  style: TextStyle(fontSize: 13, color: Colors.black87),
+                  style: TextStyle(
+                      fontSize: 13, color: MarketplaceTheme.text),
                 ),
               ),
             Expanded(
@@ -272,7 +273,7 @@ class _HomeShellState extends State<HomeShell> {
       body: Column(children: [
         Container(
           width: double.infinity,
-          color: Colors.red.shade700,
+          color: const Color(0xFF5A1F1F),
           padding:
               const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(children: [
@@ -646,8 +647,8 @@ class _BookingPageState extends State<BookingPage> {
                               return ChoiceChip(
                                 label: Text(occupied ? (_urgent ? '$t (booked — urgent)' : '$t (booked)') : t),
                                 selected: selected,
-                                selectedColor: Colors.deepOrange.shade200,
-                                disabledColor: Colors.grey.shade300,
+                                selectedColor: MarketplaceTheme.amber,
+                                disabledColor: MarketplaceTheme.card2,
                                 onSelected: (occupied && !_urgent) ? null : (_) => setState(() => _slotTime = t),
                               );
                             }).toList()),
@@ -705,7 +706,7 @@ class _BookingPageState extends State<BookingPage> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          const Text('Payment: if no Razorpay key is configured, the booking is saved as pending payment and the owner confirms it. No payment is faked.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                          const Text('Payment: if no Razorpay key is configured, the booking is saved as pending payment and the owner confirms it. No payment is faked.', style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
                         ]),
                       ),
                     ]);
@@ -958,7 +959,7 @@ class _ConfirmationPageState extends State<ConfirmationPage> {
         ),
         if (_calendarNote != null) Text(_calendarNote!),
         const SizedBox(height: 12),
-        const Text('Email note: an email to Himanshu is sent by a server-side sender (see README). Until that backend step is done, this summary is shown here for manual sending. No email is claimed as sent from the app itself.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+        const Text('Email note: an email to Himanshu is sent by a server-side sender (see README). Until that backend step is done, this summary is shown here for manual sending. No email is claimed as sent from the app itself.', style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
           ]),
         ),
       ]),

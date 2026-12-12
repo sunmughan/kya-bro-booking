@@ -611,17 +611,24 @@ class _VerifiedAnalytics extends StatelessWidget {
   final Creator creator;
   const _VerifiedAnalytics({required this.creator});
 
+  /// Badge in theme tokens only: amber for verified, neutral for
+  /// self-reported. No green anywhere (see MarketplaceTheme).
   Widget _badge(String label, bool verified) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         decoration: BoxDecoration(
-          color: verified ? Colors.green.shade100 : Colors.amber.shade100,
+          color: verified ? MarketplaceTheme.amber : MarketplaceTheme.card2,
           borderRadius: BorderRadius.circular(12),
+          border: verified
+              ? null
+              : Border.all(color: MarketplaceTheme.border),
         ),
         child: Text(
           label,
           style: TextStyle(
             fontSize: 11,
-            color: verified ? Colors.green.shade900 : Colors.brown.shade700,
+            color: verified
+                ? MarketplaceTheme.amberInk
+                : MarketplaceTheme.muted,
           ),
         ),
       );

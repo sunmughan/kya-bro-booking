@@ -141,7 +141,7 @@ class DashboardPage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          const Text('Starter content is identity/contact only. Engagement numbers and prices are never seeded. Fill them in Content / Plans so the public app never shows invented numbers.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+          const Text('Starter content is identity/contact only. Engagement numbers and prices are never seeded. Fill them in Content / Plans so the public app never shows invented numbers.', style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
         ]);
       },
     );
@@ -217,7 +217,7 @@ class _PlansPageState extends State<PlansPage> {
                         child: const Text('Save'),
                       ),
                     ]),
-                    const Text('12h = 2.0x and 24h = 1.5x are fixed. Normal = 1.0x.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                    const Text('12h = 2.0x and 24h = 1.5x are fixed. Normal = 1.0x.', style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
                   ]),
                 ),
               ),
@@ -258,7 +258,7 @@ class _PlansPageState extends State<PlansPage> {
             child: const Text('Add plan'),
           ),
           const SizedBox(height: 8),
-          const Text('Video durations allowed: 30, 45, 60 seconds only. Kinds: weekly, monthly, storyPack, video.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+          const Text('Video durations allowed: 30, 45, 60 seconds only. Kinds: weekly, monthly, storyPack, video.', style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
         ]);
       },
     );
@@ -379,7 +379,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                   child: const Text('Save Key ID to Firebase'),
                 ),
                 const SizedBox(height: 8),
-                const Text('Secret: NEVER type it here. Set it once with `firebase functions:secrets:set RAZORPAY_SECRET` and deploy functions. The secret is used server-side only, for order creation and signature verification.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                const Text('Secret: NEVER type it here. Set it once with `firebase functions:secrets:set RAZORPAY_SECRET` and deploy functions. The secret is used server-side only, for order creation and signature verification.', style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
               ]),
             ),
           );
@@ -576,7 +576,7 @@ class _SmtpPageState extends State<SmtpPage> {
             child: const Text('Send test mail'),
           ),
           const SizedBox(height: 8),
-          const Text('Booking mail uses the SMTP_PASS function secret, not the password typed above. Set it with `firebase functions:secrets:set SMTP_PASS` and deploy functions. Without it, booking mail is skipped and logged, never faked as sent.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+          const Text('Booking mail uses the SMTP_PASS function secret, not the password typed above. Set it with `firebase functions:secrets:set SMTP_PASS` and deploy functions. Without it, booking mail is skipped and logged, never faked as sent.', style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
         ]);
       },
     );
@@ -742,7 +742,7 @@ class _InstagramConnectCardState extends State<InstagramConnectCard> {
                       ),
                     ] else if (connected) ...[
                       Text('Connected as @${conn!.username ?? 'unknown'} • Token valid until ${conn.expiresAtIso ?? 'unknown'}'),
-                      const Text('Live stats refresh uses this connection. The token refreshes itself server-side before expiry; if it ever expires or is revoked, this card asks to connect again.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                      const Text('Live stats refresh uses this connection. The token refreshes itself server-side before expiry; if it ever expires or is revoked, this card asks to connect again.', style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
                       const SizedBox(height: 8),
                       OutlinedButton(
                         onPressed: _busy
@@ -787,7 +787,7 @@ class _InstagramConnectCardState extends State<InstagramConnectCard> {
                       ),
                     ],
                     if (conn?.lastError != null && !connected)
-                      Text('Last note: ${conn!.lastError}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                      Text('Last note: ${conn!.lastError}', style: const TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
                   ],
                 ),
               ),
@@ -826,7 +826,7 @@ class _ContentPageState extends State<ContentPage> {
               padding: const EdgeInsets.all(12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(st == null || st.isEmpty ? 'No stats stored yet.' : 'Followers: ${st.followersCount ?? 'n/a'} • Posts: ${st.mediaCount ?? 'n/a'} • Source: ${st.source ?? 'n/a'}${st.updatedAtIso != null ? ' • Updated: ${st.updatedAtIso}' : ''}'),
-                if (st?.lastError != null) Text('Last refresh note: ${st!.lastError}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                if (st?.lastError != null) Text('Last refresh note: ${st!.lastError}', style: const TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
                 const SizedBox(height: 8),
                 // Button on its own line: beside the field it squeezes
                 // both the label and the input to ~95px each.
@@ -861,7 +861,7 @@ class _ContentPageState extends State<ContentPage> {
                     child: const Text('Save manual'),
                   ),
                 ]),
-                const Text('Live fetch uses the Instagram connection above (Connect Instagram button). Without a connection the refresh reports "needs token" and writes nothing. Numbers are never guessed. Manual entries are always labelled as owner-set in the public app.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                const Text('Live fetch uses the Instagram connection above (Connect Instagram button). Without a connection the refresh reports "needs token" and writes nothing. Numbers are never guessed. Manual entries are always labelled as owner-set in the public app.', style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
               ]),
             ),
           );
@@ -914,7 +914,7 @@ class _ContentPageState extends State<ContentPage> {
         stream: FirestoreService.viralPicksStream(),
         builder: (c, s) {
           final picks = s.data ?? [];
-          if (picks.isEmpty) return const Text('No viral videos in the list yet. Newest first; the public app shows the top 3.', style: TextStyle(fontSize: 12, color: Colors.grey));
+          if (picks.isEmpty) return const Text('No viral videos in the list yet. Newest first; the public app shows the top 3.', style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted));
           return Column(
             children: picks.map((v) => ListTile(
               title: Text(v.title ?? 'Untitled video'),
@@ -940,7 +940,7 @@ class _ContentPageState extends State<ContentPage> {
       ),
       if (!_loaded) ...[
         const SizedBox(height: 8),
-        const Text('Tip: fill fields from scratch, or tap Load starter profile content on Dashboard first, then edit here.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+        const Text('Tip: fill fields from scratch, or tap Load starter profile content on Dashboard first, then edit here.', style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
       ],
     ]);
   }
@@ -1470,7 +1470,7 @@ class _CreatorsPageState extends State<CreatorsPage> {
                 ),
               ),
               const Text('Opens this creator account exactly as they see it. Every action is audited.',
-                  style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  style: TextStyle(fontSize: 12, color: MarketplaceTheme.muted)),
             ],
             TextField(controller: _display, decoration: const InputDecoration(labelText: 'Display name')),
             TextField(controller: _creator, decoration: const InputDecoration(labelText: 'Creator name')),
