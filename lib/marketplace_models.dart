@@ -19,6 +19,8 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'creator_categories.dart';
+
 /// Campaign statuses stored in Firestore. Display labels live in
 /// [campaignStatusLabel]; [effectiveStatus] applies the overdue rule.
 class Campaign {
@@ -537,6 +539,67 @@ class Creator {
     if (parts.length == 1) return parts.first[0].toUpperCase();
     return (parts[0][0] + parts[1][0]).toUpperCase();
   }
+
+  // ---- Engagement + popularity, computed from verified analytics ----
+  // All figures come from the live platform fetches (Instagram Graph
+  // insights + latest-25-post sums, Facebook Page insights + post
+  // sums, YouTube Data API + Analytics). Nothing here is typed by
+  // hand or invented: a platform that never connected contributes 0.
+  //
+  // Views: the verified monthly-views figure when one exists, the
+  // self-reported figure next, otherwise the sum of the platform
+  // 30-day view totals on the doc.
+  int get totalViews =>
+      verifiedMonthViews ??
+      selfReportedMonthViews ??
+      ((facebookViews30d ?? 0) +
+          (youtubeViews30d ?? 0) +
+          (instagramPlays30d ?? 0));
+
+  // Likes: Instagram likes + Facebook reactions + YouTube likes.
+  // Facebook reactions is the superset that already includes likes,
+  // so facebookLikes30d is deliberately NOT added (it would count
+  // every Like twice).
+  int get totalLikes =>
+      (instagramLikes30d ?? 0) +
+      (facebookReactions30d ?? 0) +
+      (youtubeLikes30d ?? 0);
+
+  int get totalComments =>
+      (instagramComments30d ?? 0) +
+      (facebookComments30d ?? 0) +
+      (youtubeComments30d ?? 0);
+
+  // Shares are reshares: the same count on every platform.
+  int get totalShares =>
+      (instagramShares30d ?? 0) +
+      (facebookShares30d ?? 0) +
+      (youtubeShares30d ?? 0);
+
+  // Saves: Instagram saves + YouTube "added to playlists", the
+  // closest YouTube metric (YouTube exposes no saves count).
+  // Facebook exposes no saves metric anywhere, so it adds nothing.
+  int get totalSaves =>
+      (instagramSaves30d ?? 0) + (youtubeAddedToPlaylists30d ?? 0);
+
+  // Engagement = every interaction across every connected platform:
+  // likes + comments + shares (reshares) + saves.
+  int get engagementTotal =>
+      totalLikes + totalComments + totalShares + totalSaves;
+
+  // Popularity = total audience across connected platforms, without
+  // double counting: verifiedFollowers is already one platform's
+  // audience (Instagram when the source is instagram_graph, YouTube
+  // when it is youtube), so only the other platforms are added.
+  int get popularityTotal {
+    final verified = verifiedFollowers ?? 0;
+    final facebook = facebookFollowers ?? 0;
+    final youtube = youtubeSubscribers ?? 0;
+    if (verifiedFollowersSource == 'youtube') {
+      return verified + facebook;
+    }
+    return verified + facebook + youtube;
+  }
 }
 
 /// Featured plan set by the owner in the admin app. No prices are baked
@@ -642,4 +705,68 @@ List<CreatorRank> rankCreatorsFromAggregates(List<Creator> creators) {
     return b.ratings - a.ratings;
   });
   return ranks;
+}
+
+/// Browse sort orders. Featured is the default (featured first, then
+/// stored order). Popularity sorts by total audience, engagement by
+/// total interactions (see [Creator.engagementTotal]).
+enum BrowseSort { featured, popularity, engagement }
+
+/// Browse filtering + sorting, pure so tests can cover it without
+/// widgets. [category] and [city] are 'All' for no filter; [query]
+/// matches name, handle, category or city. Category comparison is
+/// canonical, so a legacy 'comedy' still matches the 'Comedy' chip.
+List<Creator> filterCreators(
+  List<Creator> all, {
+  String category = 'All',
+  String city = 'All',
+  String query = '',
+  BrowseSort sort = BrowseSort.featured,
+}) {
+  final q = query.trim().toLowerCase();
+  final wantedCategory =
+      category.trim().isEmpty || category.trim().toLowerCase() == 'all'
+          ? null
+          : canonicalCreatorCategory(category).toLowerCase();
+  final filtered = all.where((cr) {
+    if (wantedCategory != null &&
+        canonicalCreatorCategory(cr.category).toLowerCase() !=
+            wantedCategory) {
+      return false;
+    }
+    if (city != 'All' &&
+        cr.city.trim().toLowerCase() != city.trim().toLowerCase()) {
+      return false;
+    }
+    if (q.isEmpty) return true;
+    return cr.displayName.toLowerCase().contains(q) ||
+        cr.creatorName.toLowerCase().contains(q) ||
+        cr.handle.toLowerCase().contains(q) ||
+        cr.category.toLowerCase().contains(q) ||
+        cr.city.toLowerCase().contains(q);
+  }).toList();
+  switch (sort) {
+    case BrowseSort.popularity:
+      filtered.sort((a, b) {
+        if (a.popularityTotal != b.popularityTotal) {
+          return b.popularityTotal.compareTo(a.popularityTotal);
+        }
+        return a.displayName.compareTo(b.displayName);
+      });
+    case BrowseSort.engagement:
+      filtered.sort((a, b) {
+        if (a.engagementTotal != b.engagementTotal) {
+          return b.engagementTotal.compareTo(a.engagementTotal);
+        }
+        return a.displayName.compareTo(b.displayName);
+      });
+    case BrowseSort.featured:
+      filtered.sort((a, b) {
+        final fa = a.isFeatured ? 0 : 1;
+        final fb = b.isFeatured ? 0 : 1;
+        if (fa != fb) return fa - fb;
+        return a.displayName.compareTo(b.displayName);
+      });
+  }
+  return filtered;
 }

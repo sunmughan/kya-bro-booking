@@ -42,9 +42,40 @@ class BrowsePage extends StatefulWidget {
   State<BrowsePage> createState() => _BrowsePageState();
 }
 
+/// Home header row: "Browse creators" + notification bell. This is the
+/// Home screen header now that the tab AppBar is gone on this tab, so
+/// the top of Home shows only this row.
+class BrowseHeader extends StatelessWidget {
+  final OpenScreen onOpen;
+  const BrowseHeader({super.key, required this.onOpen});
+  @override
+  Widget build(BuildContext context) {
+    return Row(children: [
+      const Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Browse creators',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            Text('Durg, Bhilai and nearby',
+                style: TextStyle(color: MarketplaceTheme.muted)),
+          ],
+        ),
+      ),
+      IconButton(
+        icon: const Icon(Icons.notifications_outlined),
+        onPressed: () => onOpen('notifications', null),
+        tooltip: 'Notifications',
+      ),
+    ]);
+  }
+}
+
 class _BrowsePageState extends State<BrowsePage> {
   String _query = '';
   String _category = 'All';
+  String _city = 'All';
+  BrowseSort _sort = BrowseSort.featured;
   final _search = TextEditingController();
 
   @override
@@ -73,42 +104,22 @@ class _BrowsePageState extends State<BrowsePage> {
           'All',
           for (final cr in all) if (cr.category.isNotEmpty) cr.category,
         }.toList();
-        final filtered = all.where((cr) {
-          if (_category != 'All' && cr.category != _category) return false;
-          if (_query.isEmpty) return true;
-          final q = _query.toLowerCase();
-          return cr.displayName.toLowerCase().contains(q) ||
-              cr.creatorName.toLowerCase().contains(q) ||
-              cr.handle.toLowerCase().contains(q) ||
-              cr.category.toLowerCase().contains(q) ||
-              cr.city.toLowerCase().contains(q);
-        }).toList();
-        // Featured first, then the rest in stored order.
-        filtered.sort((a, b) {
-          final fa = a.isFeatured ? 0 : 1;
-          final fb = b.isFeatured ? 0 : 1;
-          return fa - fb;
-        });
+        final cities = <String>{
+          'All',
+          for (final cr in all) if (cr.city.isNotEmpty) cr.city,
+        }.toList()
+          ..sort();
+        // Category + city + search + sort, all in one pure function
+        // (see filterCreators in marketplace_models.dart).
+        final filtered = filterCreators(
+          all,
+          category: _category,
+          city: _city,
+          query: _query,
+          sort: _sort,
+        );
         return ListView(padding: const EdgeInsets.all(16), children: [
-          Row(children: [
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Browse creators',
-                      style:
-                          TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                  Text('Durg, Bhilai and nearby',
-                      style: TextStyle(color: MarketplaceTheme.muted)),
-                ],
-              ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.notifications_outlined),
-              onPressed: () => widget.onOpen('notifications', null),
-              tooltip: 'Notifications',
-            ),
-          ]),
+          BrowseHeader(onOpen: widget.onOpen),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             icon: const Icon(Icons.person_add_outlined),
@@ -147,6 +158,56 @@ class _BrowsePageState extends State<BrowsePage> {
             ),
           ),
           const SizedBox(height: 12),
+          Row(children: [
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                initialValue: _city,
+                decoration: const InputDecoration(
+                  labelText: 'City',
+                  border: OutlineInputBorder(),
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                isExpanded: true,
+                items: cities
+                    .map((c) => DropdownMenuItem(
+                          value: c,
+                          child: Text(c,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis),
+                        ))
+                    .toList(),
+                onChanged: (v) => setState(() => _city = v ?? 'All'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: DropdownButtonFormField<BrowseSort>(
+                initialValue: _sort,
+                decoration: const InputDecoration(
+                  labelText: 'Sort by',
+                  border: OutlineInputBorder(),
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                isExpanded: true,
+                items: const [
+                  DropdownMenuItem(
+                      value: BrowseSort.featured,
+                      child: Text('Featured first')),
+                  DropdownMenuItem(
+                      value: BrowseSort.popularity,
+                      child: Text('Most popular')),
+                  DropdownMenuItem(
+                      value: BrowseSort.engagement,
+                      child: Text('Most engaging')),
+                ],
+                onChanged: (v) =>
+                    setState(() => _sort = v ?? BrowseSort.featured),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 12),
           if (all.isEmpty)
             const EmptyState(
               title: 'No creators yet',
@@ -156,7 +217,7 @@ class _BrowsePageState extends State<BrowsePage> {
           else if (filtered.isEmpty)
             const EmptyState(
               title: 'Nothing matches',
-              body: 'Try a different search or category.',
+              body: 'Try a different search, category, city or sort.',
             )
           else
             ...filtered.asMap().entries.map((e) => Padding(
@@ -287,6 +348,12 @@ class _CreatorCard extends StatelessWidget {
                             color: MarketplaceTheme.muted, fontSize: 13)),
                     Text(
                         '${creator.category} · ${creator.city}',
+                        style: const TextStyle(
+                            color: MarketplaceTheme.muted, fontSize: 13)),
+                    if (creator.totalViews > 0 ||
+                        creator.engagementTotal > 0)
+                      Text(
+                        '${formatCompact(creator.totalViews)} views · ${formatCompact(creator.engagementTotal)} engagement',
                         style: const TextStyle(
                             color: MarketplaceTheme.muted, fontSize: 13)),
                     Text(
@@ -1293,48 +1360,86 @@ class _NotificationsPageState extends State<NotificationsPage> {
 class MorePage extends StatelessWidget {
   final OpenScreen onOpen;
   const MorePage({super.key, required this.onOpen});
+  Widget _option({
+    required BuildContext context,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required Widget page,
+  }) {
+    return Card(
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: Text(subtitle),
+        trailing: const Icon(Icons.chevron_right),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        onTap: () => Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => page)),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      const Text('More',
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-      const SizedBox(height: 12),
-      Card(
-        child: ListTile(
-          leading: const Icon(Icons.person_outline),
-          title: const Text('Creator account'),
-          subtitle: const Text(
-              'Register as a creator, sign in, see your bookings and manage your profile'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => CreatorAccountPage(onOpen: onOpen))),
-        ),
-      ),
-      Card(
-        child: ListTile(
-          leading: const Icon(Icons.notifications_outlined),
-          title: const Text('Notifications'),
-          subtitle: const Text('Booking updates, delay alerts, delivery notices'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => NotificationsPage(onOpen: onOpen))),
-        ),
-      ),
-      Card(
-        child: ListTile(
-          leading: const Icon(Icons.leaderboard_outlined),
-          title: const Text('Top creators'),
-          subtitle: const Text('Public leaderboard and ranking rules'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                  builder: (_) => RankingPage(onOpen: onOpen))),
-        ),
-      ),
-      const SizedBox(height: 12),
-      const Text(
-          'हमर Creators marketplace: creators take bookings, clients track campaigns, payments go to the creator directly by UPI.',
-          style: TextStyle(color: MarketplaceTheme.muted, fontSize: 12)),
-    ]);
+    // One uniform 12px gap between cards (4px grid), footer anchored
+    // at the bottom of the screen so the page never reads as half
+    // empty. The column stretches to the full viewport height; on a
+    // short screen it scrolls instead of clipping.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: IntrinsicHeight(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('More',
+                        style: TextStyle(
+                            fontSize: 20, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 16),
+                    _option(
+                      context: context,
+                      icon: Icons.person_outline,
+                      title: 'Creator account',
+                      subtitle:
+                          'Register as a creator, sign in, see your bookings and manage your profile',
+                      page: CreatorAccountPage(onOpen: onOpen),
+                    ),
+                    const SizedBox(height: 12),
+                    _option(
+                      context: context,
+                      icon: Icons.notifications_outlined,
+                      title: 'Notifications',
+                      subtitle:
+                          'Booking updates, delay alerts, delivery notices',
+                      page: NotificationsPage(onOpen: onOpen),
+                    ),
+                    const SizedBox(height: 12),
+                    _option(
+                      context: context,
+                      icon: Icons.leaderboard_outlined,
+                      title: 'Top creators',
+                      subtitle: 'Public leaderboard and ranking rules',
+                      page: RankingPage(onOpen: onOpen),
+                    ),
+                    const Spacer(),
+                    const SizedBox(height: 16),
+                    const Text(
+                        'हमर Creators marketplace: creators take bookings, clients track campaigns, payments go to the creator directly by UPI.',
+                        style: TextStyle(
+                            color: MarketplaceTheme.muted, fontSize: 12)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 }

@@ -17,6 +17,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'auth_service.dart';
 import 'creator_auth.dart';
+import 'creator_categories.dart';
 import 'creator_logic.dart';
 import 'firestore_service.dart';
 import 'functions_service.dart';
@@ -246,8 +247,11 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
   late final TextEditingController _otherSocial;
   late final TextEditingController _portfolio;
   late final TextEditingController _city;
-  late final TextEditingController _category;
   late final TextEditingController _viewsFree;
+  // One category, picked from the canonical list (never free text, so
+  // the browse filter can match it exactly). A legacy free-text value
+  // stays in the options so editing never drops what is stored.
+  String? _selectedCategory;
   String? _selectedPreset;
   // Services the creator offers. Empty in the stored doc means "not set
   // yet", which the public profile treats as all three.
@@ -282,7 +286,8 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
     _otherSocial = TextEditingController(text: e?.otherSocial ?? '');
     _portfolio = TextEditingController(text: e?.portfolioUrl ?? '');
     _city = TextEditingController(text: e?.city ?? '');
-    _category = TextEditingController(text: e?.category ?? '');
+    final existingCategory = canonicalCreatorCategory(e?.category ?? '');
+    _selectedCategory = existingCategory.isEmpty ? null : existingCategory;
     _viewsFree = TextEditingController(
       text: e?.selfReportedMonthViews == null
           ? ''
@@ -305,7 +310,6 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
       _otherSocial,
       _portfolio,
       _city,
-      _category,
       _viewsFree,
     ]) {
       c.dispose();
@@ -337,6 +341,9 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
     final upi = _upi.text.trim();
     if (upi.isNotEmpty && !isValidUpiId(upi)) {
       return 'UPI ID looks wrong. It should read like name@bank.';
+    }
+    if ((_selectedCategory ?? '').isEmpty) {
+      return 'Pick a category for your content.';
     }
     return null;
   }
@@ -384,6 +391,10 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
           'UPI ID looks wrong. It should read like name@bank.');
       return;
     }
+    if ((_selectedCategory ?? '').isEmpty) {
+      setState(() => _error = 'Pick a category for your content.');
+      return;
+    }
     final freeViews = parseViewsInput(_viewsFree.text);
     final presetViews = _selectedPreset == null
         ? null
@@ -407,7 +418,7 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
         'handle':
             instagramHandle.isEmpty ? '@$username' : '@$instagramHandle',
         'city': _city.text.trim(),
-        'category': _category.text.trim(),
+        'category': _selectedCategory ?? '',
         'phone': mobile,
         'upiId': upi.isEmpty ? null : upi,
         'services': _services.toList(),
@@ -590,7 +601,22 @@ class _CreatorRegistrationFormState extends State<CreatorRegistrationForm> {
             hint: 'name@bank — booking payments go directly to this UPI',
           ),
           _field(_city, 'City', hint: 'Durg, Bhilai…'),
-          _field(_category, 'Category', hint: 'Comedy, dance, food…'),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: DropdownButtonFormField<String>(
+              initialValue: _selectedCategory,
+              decoration: const InputDecoration(
+                labelText: 'Category *',
+                border: OutlineInputBorder(),
+              ),
+              hint: const Text('Pick your category'),
+              isExpanded: true,
+              items: creatorCategoryOptions(_selectedCategory)
+                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                  .toList(),
+              onChanged: (v) => setState(() => _selectedCategory = v),
+            ),
+          ),
           _stepNav(
             showBack: false,
             primary: FilledButton(

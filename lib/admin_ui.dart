@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'campaigns_ui.dart';
+import 'creator_categories.dart';
 import 'firestore_service.dart';
 import 'functions_service.dart';
 import 'marketplace_models.dart';
@@ -1297,7 +1298,6 @@ class _CreatorsPageState extends State<CreatorsPage> {
       _creator = TextEditingController(),
       _handle = TextEditingController(),
       _city = TextEditingController(),
-      _category = TextEditingController(),
       _style = TextEditingController(),
       _bio = TextEditingController(),
       _followers = TextEditingController(),
@@ -1307,6 +1307,9 @@ class _CreatorsPageState extends State<CreatorsPage> {
       _upiPhone = TextEditingController(),
       _payoutUpi = TextEditingController(),
       _payoutBank = TextEditingController();
+  // Category is picked from the canonical list, never free text, so
+  // the admin editor and registration can never drift apart.
+  String? _selectedCategory;
   final _wViews = TextEditingController(),
       _wLikes = TextEditingController(),
       _wComments = TextEditingController(),
@@ -1333,7 +1336,8 @@ class _CreatorsPageState extends State<CreatorsPage> {
     _creator.text = cr.creatorName;
     _handle.text = cr.handle;
     _city.text = cr.city;
-    _category.text = cr.category;
+    final existingCategory = canonicalCreatorCategory(cr.category);
+    _selectedCategory = existingCategory.isEmpty ? null : existingCategory;
     _style.text = cr.contentStyle;
     _bio.text = cr.bio ?? '';
     _followers.text = cr.followersText ?? '';
@@ -1369,7 +1373,7 @@ class _CreatorsPageState extends State<CreatorsPage> {
       'creatorName': _creator.text.trim(),
       'handle': _handle.text.trim(),
       'city': _city.text.trim(),
-      'category': _category.text.trim(),
+      'category': _selectedCategory ?? '',
       'contentStyle': _style.text.trim(),
       'bio': _bio.text.trim(),
       'followersText': _followers.text.trim(),
@@ -1476,7 +1480,16 @@ class _CreatorsPageState extends State<CreatorsPage> {
             TextField(controller: _creator, decoration: const InputDecoration(labelText: 'Creator name')),
             TextField(controller: _handle, decoration: const InputDecoration(labelText: 'Handle')),
             TextField(controller: _city, decoration: const InputDecoration(labelText: 'City')),
-            TextField(controller: _category, decoration: const InputDecoration(labelText: 'Category (Comedy, Fashion, Food…)')),
+            DropdownButtonFormField<String>(
+              initialValue: _selectedCategory,
+              decoration: const InputDecoration(labelText: 'Category'),
+              hint: const Text('Pick a category'),
+              isExpanded: true,
+              items: creatorCategoryOptions(_selectedCategory)
+                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                  .toList(),
+              onChanged: (v) => setState(() => _selectedCategory = v),
+            ),
             TextField(controller: _style, decoration: const InputDecoration(labelText: 'Content style')),
             TextField(controller: _bio, decoration: const InputDecoration(labelText: 'Bio')),
             TextField(controller: _followers, decoration: const InputDecoration(labelText: 'Followers text (e.g. 32.4K followers)')),
