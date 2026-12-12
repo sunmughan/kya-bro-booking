@@ -448,20 +448,20 @@ export async function refreshCreatorStats(env, db) {
             lastError:
               'Instagram connection stopped working (token rejected). Tap Connect Instagram again.',
           });
-          return Response.json({
+          return Response.json({result: {
             status: 'needs_reconnect',
             message:
               'The Instagram connection stopped working. Tap Connect Instagram in the admin app again. Nothing was written.',
-          });
+          }});
         }
         await writeStats(db, {
           lastError: `Instagram API ${res.status}: ${detail.slice(0, 200)}`,
           lastRefreshAttempt: new Date().toISOString(),
         });
-        return Response.json({
+        return Response.json({result: {
           status: 'error',
           message: `Instagram API returned ${res.status}. No numbers were written.`,
-        });
+        }});
       }
       const me = await res.json();
       const now = new Date().toISOString();
@@ -475,30 +475,30 @@ export async function refreshCreatorStats(env, db) {
         updatedAt: now,
         lastError: null,
       });
-      return Response.json({
+      return Response.json({result: {
         status: 'ok',
         followersCount: me.followers_count ?? null,
         mediaCount: me.media_count ?? null,
-      });
+      }});
     } catch (e) {
       await writeStats(db, {
         lastError: `Refresh failed: ${String(e).slice(0, 200)}`,
         lastRefreshAttempt: new Date().toISOString(),
       });
-      return Response.json({
+      return Response.json({result: {
         status: 'error',
         message: `Refresh failed: ${e.message || e}`,
-      });
+      }});
     }
   }
   // Legacy fallback: hand-set secret (the connect button replaces it).
   const token = env.INSTAGRAM_ACCESS_TOKEN;
   if (!token) {
-    return Response.json({
+    return Response.json({result: {
       status: 'needs_token',
       message:
         'Instagram is not connected. Tap "Connect Instagram" in the admin app Content tab, log in, and approve — no token to copy. Nothing was written.',
-    });
+    }});
   }
   try {
     const res = await fetch(
@@ -511,10 +511,10 @@ export async function refreshCreatorStats(env, db) {
         lastError: `Instagram API ${res.status}: ${detail.slice(0, 200)}`,
         lastRefreshAttempt: new Date().toISOString(),
       });
-      return Response.json({
+      return Response.json({result: {
         status: 'error',
         message: `Instagram API returned ${res.status}. No numbers were written.`,
-      });
+      }});
     }
     const me = await res.json();
     const now = new Date().toISOString();
@@ -528,20 +528,20 @@ export async function refreshCreatorStats(env, db) {
       updatedAt: now,
       lastError: null,
     });
-    return Response.json({
+    return Response.json({result: {
       status: 'ok',
       followersCount: me.followers_count ?? null,
       mediaCount: me.media_count ?? null,
-    });
+    }});
   } catch (e) {
     await writeStats(db, {
       lastError: `Refresh failed: ${String(e).slice(0, 200)}`,
       lastRefreshAttempt: new Date().toISOString(),
     });
-    return Response.json({
+    return Response.json({result: {
       status: 'error',
       message: `Refresh failed: ${e.message || e}`,
-    });
+    }});
   }
 }
 

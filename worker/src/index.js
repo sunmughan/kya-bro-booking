@@ -9,7 +9,7 @@
 //   POST /createListingFeeOrder {creatorId}            -> {result: {orderId, keyId, amount}}
 //   POST /verifyListingFeePayment {creatorId, paymentId, orderId, signature} -> {result: {verified}}
 //   POST /submitCampaignRating  {campaignId, stars}    -> {result: {rated}}
-//   POST /refreshCreatorStats   {}                     -> {status, ...}
+//   POST /refreshCreatorStats   {}                     -> {result: {status, ...}}
 //   POST /instagramConnectUrl   {creatorUid}           -> {result: {url}}
 //   POST /refreshCreatorInstagramStats {creatorUid}     -> {result: {status, ...}}
 //   POST /facebookConnectUrl    {creatorUid}           -> {result: {url}}

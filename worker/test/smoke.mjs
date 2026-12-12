@@ -353,12 +353,12 @@ check('creator aggregate updated: count 3, avg (4*2+5)/3', patches['creators/cre
 // refresh: no connection, no legacy token -> needs_token, nothing written
 const statsPatchesBefore = Object.keys(patches).filter((k) => k === 'content/stats').length;
 r = await call('/refreshCreatorStats', {method: 'POST', token: goodToken, body: {}});
-check('refresh with no token -> needs_token', r.status === 200 && r.json.status === 'needs_token');
+check('refresh with no token -> needs_token', r.status === 200 && r.json.result.status === 'needs_token');
 check('needs_token wrote no stats', Object.keys(patches).filter((k) => k === 'content/stats').length === statsPatchesBefore);
 
 // refresh: legacy token path writes real Graph numbers
 r = await call('/refreshCreatorStats', {method: 'POST', token: goodToken, body: {}, env: {...ENV, INSTAGRAM_ACCESS_TOKEN: 'legacy-tok'}});
-check('legacy refresh -> ok 1234/56', r.status === 200 && r.json.status === 'ok' && r.json.followersCount === 1234 && r.json.mediaCount === 56);
+check('legacy refresh -> ok 1234/56', r.status === 200 && r.json.result.status === 'ok' && r.json.result.followersCount === 1234 && r.json.result.mediaCount === 56);
 check('stats written with source instagram_graph', patches['content/stats'] && patches['content/stats'].followersCount === 1234 && patches['content/stats'].source === 'instagram_graph');
 
 // callback: no code -> info page, no token exchange
